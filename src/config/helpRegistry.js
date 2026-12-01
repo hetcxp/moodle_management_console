@@ -735,5 +735,165 @@ export const helpRegistry = {
         ]
       }
     ]
+  },
+  'learning-paths': {
+    title: 'Rutas de Aprendizaje',
+    summary: 'Diseño, catálogo y administración de secuencias formativas modulares encadenando cursos del catálogo de Moodle mediante sincronización automática.',
+    actions: [
+      {
+        name: 'Nueva Ruta',
+        description: 'Crea un nuevo contenedor de ruta formativa definiendo nombre completo, nombre corto (código) y fecha de inicio opcional.',
+        requiredRole: 'Gestor de Plataforma / Administrador'
+      },
+      {
+        name: 'Buscar y Actualizar',
+        description: 'Filtra el listado por nombre o código de ruta y recarga las rutas y métricas en tiempo real desde Moodle.',
+        requiredRole: 'Acceso General de Consulta'
+      },
+      {
+        name: 'Ver en Moodle',
+        description: 'Abre el curso contenedor de la ruta directamente en Moodle en una nueva pestaña mediante acceso automático.',
+        requiredRole: 'Acceso General de Consulta'
+      },
+      {
+        name: 'Eliminar Ruta',
+        description: 'Elimina permanentemente una ruta de aprendizaje que no posea estudiantes matriculados (bloqueada si ya cuenta con alumnos inscritos).',
+        requiredRole: 'Gestor de Plataforma / Administrador'
+      }
+    ],
+    kpisHelp: {
+      'Total Rutas': 'Número total de rutas de aprendizaje registradas en la plataforma.',
+      'Visibles': 'Rutas de la página actual habilitadas y visibles para los estudiantes en Moodle.',
+      'Ocultas': 'Rutas de la página actual en preparación o archivadas no visibles para los estudiantes.',
+      'Subcursos Promedio': 'Cantidad media de subcursos o módulos vinculados por cada ruta listada.'
+    },
+    workflows: [
+      {
+        title: 'Creación de una Ruta de Aprendizaje',
+        steps: [
+          'Verifica que los plugins requeridos (mod_subcourse y local_subcourseenrol) se encuentren activos en Moodle.',
+          'Haz clic en "Nueva Ruta" en la barra de herramientas e ingresa nombre completo, código corto único y fecha de inicio opcional.',
+          'Confirma con "Crear Ruta" para acceder automáticamente al detalle y vincular los cursos de la secuencia.'
+        ]
+      },
+      {
+        title: 'Supervisión y Depuración del Catálogo',
+        steps: [
+          'Utiliza el buscador por nombre o código de ruta para localizar el programa formativo requerido.',
+          'Revisa en la tabla el estado de visibilidad y los conteos de subcursos, estudiantes y cohortes.',
+          'Haz clic sobre una ruta para administrar su estructura y matrículas, o usa "Ver en Moodle" para inspeccionar el curso contenedor.'
+        ]
+      }
+    ]
+  },
+  'learning-paths-detail': {
+    title: 'Detalle de Ruta de Aprendizaje',
+    summary: 'Configuración integral de la ruta formativa: estructura modular de subcursos, reglas de prelación secuencial, matrícula de usuarios, sincronización de cohortes y seguimiento de progreso.',
+    actions: [
+      {
+        name: 'Configurar Estructura Modular',
+        description: 'Agrega o remueve cursos del catálogo, reordena los módulos en la secuencia y activa o desactiva la prelación secuencial estricta antes de guardar.',
+        requiredRole: 'Gestor de Plataforma / Administrador'
+      },
+      {
+        name: 'Matricular / Desmatricular Usuarios',
+        description: 'Inscribe estudiantes manualmente en la ruta o revoca matrículas individuales manteniendo el control sobre usuarios sincronizados vía cohorte.',
+        requiredRole: 'Gestor de Plataforma / Administrador'
+      },
+      {
+        name: 'Asignar / Desvincular Cohortes',
+        description: 'Sincroniza cohortes en cascada hacia todos los subcursos mediante local_subcourseenrol o desvincula cohortes previa confirmación.',
+        requiredRole: 'Gestor de Plataforma / Administrador'
+      },
+      {
+        name: 'Seguimiento de Progreso',
+        description: 'Consulta en la pestaña homónima la matriz de completitud paso a paso por estudiante y su porcentaje acumulado de avance.',
+        requiredRole: 'Acceso General de Consulta'
+      },
+      {
+        name: 'Ver en Moodle',
+        description: 'Abre el curso contenedor de la ruta o cualquiera de sus subcursos vinculados directamente en Moodle.',
+        requiredRole: 'Acceso General de Consulta'
+      },
+      {
+        name: 'Eliminar Ruta',
+        description: 'Elimina permanentemente la ruta de aprendizaje y su curso contenedor cuando no existan estudiantes inscritos.',
+        requiredRole: 'Gestor de Plataforma / Administrador'
+      }
+    ],
+    kpisHelp: {
+      'Matriculados': 'Total de estudiantes inscritos en la ruta de aprendizaje, desglosados en cuentas activas y suspendidas.',
+      'Culminados': 'Cantidad y porcentaje de estudiantes que completaron el 100% de los módulos de la ruta.',
+      'Avance Promedio': 'Porcentaje promedio de progreso de todos los estudiantes matriculados y conteo de participantes en curso.',
+      'Estructura': 'Cantidad de subcursos vinculados como módulos de la ruta e indicación del modo de recorrido (Secuencial estricto o Avance libre).'
+    },
+    workflows: [
+      {
+        title: 'Armado de Secuencia Modular y Prelación',
+        steps: [
+          'En la pestaña "Estructura Modular", haz clic en "Agregar Curso" para buscar y vincular cursos del catálogo.',
+          'Ordena los módulos con las flechas arriba/abajo y marca "Prelación Secuencial Activada" si cada módulo debe completarse antes de desbloquear el siguiente.',
+          'Presiona "Guardar Estructura" para persistir la configuración en Moodle antes de cambiar de pestaña.'
+        ]
+      },
+      {
+        title: 'Matriculación de Estudiantes y Cohortes',
+        steps: [
+          'Accede a la pestaña "Cohortes Vinculadas" y haz clic en "Asignar Cohorte" para matricular grupos completos con sincronización automática en cascada.',
+          'Para inscripciones individuales, abre "Usuarios Matriculados" y utiliza "Matricular Usuario(s)".',
+          'Revisa la pestaña "Seguimiento de Progreso" para monitorear el estado completado o pendiente de cada estudiante por paso.'
+        ]
+      }
+    ]
+  },
+  'my-reports': {
+    title: 'Centro de Soporte & Feedback',
+    summary: 'Seguimiento de tickets propios de problemas, errores técnicos o sugerencias enviadas desde la consola, junto con la bandeja de gestión global para administradores.',
+    actions: [
+      {
+        name: 'Enviar Reporte o Sugerencia',
+        description: 'Abre el modal desde el botón flotante inferior derecho para reportar un problema, error técnico o sugerencia adjuntando captura de viewport y metadatos de ruta.',
+        requiredRole: 'Acceso General de Consulta'
+      },
+      {
+        name: 'Ver Captura Adjunta',
+        description: 'Abre en un visor ampliado la captura de pantalla del navegador registrada al momento de crear el ticket.',
+        requiredRole: 'Acceso General de Consulta'
+      },
+      {
+        name: 'Alternar Vista (Mis Soportes / Gestión Global)',
+        description: 'Permite cambiar entre la lista de tickets propios y la bandeja administrativa completa de reportes de todos los usuarios.',
+        requiredRole: 'Gestor de Categoría / Administrador'
+      },
+      {
+        name: 'Filtrar y Actualizar Tickets',
+        description: 'Filtra los tickets en Gestión Global por estado (Nuevos, En revisión, Resueltos, Desestimados) o tipo y recarga la bandeja.',
+        requiredRole: 'Gestor de Categoría / Administrador'
+      },
+      {
+        name: 'Gestionar y Notificar Ticket',
+        description: 'Actualiza el estado del ticket y registra una respuesta o nota que se notifica al usuario reportante.',
+        requiredRole: 'Gestor de Categoría / Administrador'
+      }
+    ],
+    kpisHelp: {},
+    workflows: [
+      {
+        title: 'Creación y Seguimiento de Soportes',
+        steps: [
+          'Haz clic en el botón flotante de la esquina inferior derecha desde cualquier pantalla para capturar el viewport automáticamente.',
+          'Elige el tipo de reporte (Problema, Error Técnico o Sugerencia), describe el detalle y pulsa "Enviar Reporte".',
+          'Consulta la pestaña "Mis Soportes" en esta vista para verificar el estado del ticket y la respuesta del equipo.'
+        ]
+      },
+      {
+        title: 'Resolución y Notificación de Tickets (Administración)',
+        steps: [
+          'Selecciona la pestaña "Gestión Global (Admin)" y filtra por estado o tipo de incidencia.',
+          'Inspecciona la descripción, ruta de origen y captura adjunta con el botón "Captura".',
+          'Haz clic en "Gestionar", actualiza el estado, redacta la respuesta para el usuario y confirma con "Guardar & Notificar".'
+        ]
+      }
+    ]
   }
 };

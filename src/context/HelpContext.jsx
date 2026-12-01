@@ -6,24 +6,28 @@ import { helpRegistry } from '../config/helpRegistry';
 export const HelpContext = createContext(null);
 
 export function resolveViewId(pathname) {
-  if (!pathname || pathname === '/') return 'dashboard';
-  if (pathname.startsWith('/courses/') && pathname.includes('/users/')) return 'course-user-detail';
-  if (pathname.startsWith('/courses/')) return 'courses-detail';
-  if (pathname === '/courses') return 'courses';
-  if (pathname.startsWith('/categories/')) return 'categories-detail';
-  if (pathname === '/categories') return 'categories';
-  if (pathname.startsWith('/users/')) return 'users-detail';
-  if (pathname === '/users') return 'users';
-  if (pathname.startsWith('/cohorts/')) return 'cohorts-detail';
-  if (pathname === '/cohorts') return 'cohorts';
-  if (pathname.includes('/competency/')) return 'competency-detail';
-  if (pathname === '/competencies/scales' || pathname.startsWith('/competencies/scales/')) return 'scales';
-  if (pathname === '/competencies/rubrics/new' || (pathname.startsWith('/competencies/rubrics/') && pathname.endsWith('/edit'))) return 'rubrics-editor';
-  if (pathname.startsWith('/competencies/rubrics/')) return 'rubrics-detail';
-  if (pathname === '/competencies/rubrics') return 'rubrics';
-  if (pathname.match(/^\/competencies\/[^/]+$/)) return 'competency-framework-detail';
-  if (pathname === '/competencies') return 'competencies';
-  if (pathname.startsWith('/reports')) return 'reports';
+  const normalized = pathname ? pathname.split(/[?#]/)[0].replace(/\/+$/, '') || '/' : '/';
+  if (normalized === '/') return 'dashboard';
+  if (normalized.startsWith('/courses/') && normalized.includes('/users/')) return 'course-user-detail';
+  if (normalized.startsWith('/courses/')) return 'courses-detail';
+  if (normalized === '/courses') return 'courses';
+  if (normalized.startsWith('/categories/')) return 'categories-detail';
+  if (normalized === '/categories') return 'categories';
+  if (normalized.startsWith('/users/')) return 'users-detail';
+  if (normalized === '/users') return 'users';
+  if (normalized.startsWith('/cohorts/')) return 'cohorts-detail';
+  if (normalized === '/cohorts') return 'cohorts';
+  if (normalized.includes('/competency/')) return 'competency-detail';
+  if (normalized === '/competencies/scales' || normalized.startsWith('/competencies/scales/')) return 'scales';
+  if (normalized === '/competencies/rubrics/new' || (normalized.startsWith('/competencies/rubrics/') && normalized.endsWith('/edit'))) return 'rubrics-editor';
+  if (normalized.startsWith('/competencies/rubrics/')) return 'rubrics-detail';
+  if (normalized === '/competencies/rubrics') return 'rubrics';
+  if (normalized.match(/^\/competencies\/[^/]+$/)) return 'competency-framework-detail';
+  if (normalized === '/competencies') return 'competencies';
+  if (normalized.startsWith('/reports')) return 'reports';
+  if (normalized.startsWith('/learning-paths/')) return 'learning-paths-detail';
+  if (normalized === '/learning-paths') return 'learning-paths';
+  if (normalized === '/my-reports' || normalized.startsWith('/my-reports/')) return 'my-reports';
   return 'dashboard';
 }
 

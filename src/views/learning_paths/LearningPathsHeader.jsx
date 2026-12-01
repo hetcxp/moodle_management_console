@@ -3,6 +3,7 @@ import { Badge } from '../../components/ui/Badge';
 import { FilterBar } from '../../components/FilterBar';
 import { KpiGrid } from '../../components/KpiGrid';
 import { Plus, Milestone, CheckCircle2, EyeOff, BookOpen } from 'lucide-react';
+import { useHelp } from '../../context/HelpContext';
 
 export function LearningPathsHeader({
   totalCount = 0,
@@ -14,6 +15,7 @@ export function LearningPathsHeader({
   hasCreatePerm = true,
   kpis,
 }) {
+  const { helpData } = useHelp();
   const defaultKpis = kpis || [
     { title: 'Total Rutas', value: totalCount, icon: Milestone, badgeColor: 'bg-primary/10 text-primary' },
     { title: 'Visibles', value: kpis?.visible_paths ?? '-', icon: CheckCircle2, badgeColor: 'bg-emerald-500/10 text-emerald-500' },
@@ -38,6 +40,7 @@ export function LearningPathsHeader({
       <KpiGrid
         loading={loading}
         items={defaultKpis}
+        kpiHelpMap={helpData?.kpisHelp || {}}
       />
 
       <FilterBar

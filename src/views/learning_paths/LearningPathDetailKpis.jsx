@@ -1,5 +1,7 @@
 import React, { useMemo } from 'react';
 import { Users, CheckCircle2, TrendingUp, Milestone } from 'lucide-react';
+import { HelpTooltip } from '../../components/ui/HelpTooltip';
+import { useHelp } from '../../context/HelpContext';
 
 /**
  * Tarjetas de indicadores clave (KPIs) para la vista de detalle de rutas formativas.
@@ -9,6 +11,7 @@ import { Users, CheckCircle2, TrendingUp, Milestone } from 'lucide-react';
  * @param {Object} props.path
  */
 export const LearningPathDetailKpis = ({ path }) => {
+  const { helpData } = useHelp();
   const stats = useMemo(() => {
     const rawUsers = path?.users || [];
     // Fallback con progress_matrix si users aún no está poblado
@@ -63,7 +66,12 @@ export const LearningPathDetailKpis = ({ path }) => {
             <Users className="h-5 w-5" />
           </div>
           <div className="min-w-0 flex-1">
-            <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Matriculados</p>
+            <div className="flex items-center gap-1.5">
+              <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Matriculados</p>
+              {helpData?.kpisHelp?.['Matriculados'] && (
+                <HelpTooltip text={helpData.kpisHelp['Matriculados']} align="center" />
+              )}
+            </div>
             <h3 className="text-xl font-bold tracking-tight text-foreground mt-0.5">{stats.totalUsers}</h3>
           </div>
         </div>
@@ -90,7 +98,12 @@ export const LearningPathDetailKpis = ({ path }) => {
             <CheckCircle2 className="h-5 w-5" />
           </div>
           <div className="min-w-0 flex-1">
-            <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Culminados</p>
+            <div className="flex items-center gap-1.5">
+              <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Culminados</p>
+              {helpData?.kpisHelp?.['Culminados'] && (
+                <HelpTooltip text={helpData.kpisHelp['Culminados']} align="center" />
+              )}
+            </div>
             <div className="flex items-baseline gap-2 mt-0.5">
               <h3 className="text-xl font-bold tracking-tight text-foreground">{stats.completedUsers}</h3>
               <span className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">
@@ -119,7 +132,12 @@ export const LearningPathDetailKpis = ({ path }) => {
             <TrendingUp className="h-5 w-5" />
           </div>
           <div className="min-w-0 flex-1">
-            <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Avance Promedio</p>
+            <div className="flex items-center gap-1.5">
+              <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Avance Promedio</p>
+              {helpData?.kpisHelp?.['Avance Promedio'] && (
+                <HelpTooltip text={helpData.kpisHelp['Avance Promedio']} align="center" />
+              )}
+            </div>
             <div className="flex items-baseline gap-2 mt-0.5">
               <h3 className="text-xl font-bold tracking-tight text-foreground">{stats.avgProgress}%</h3>
               <span className="text-xs text-muted-foreground">
@@ -148,7 +166,12 @@ export const LearningPathDetailKpis = ({ path }) => {
             <Milestone className="h-5 w-5" />
           </div>
           <div className="min-w-0 flex-1">
-            <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Estructura</p>
+            <div className="flex items-center gap-1.5">
+              <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Estructura</p>
+              {helpData?.kpisHelp?.['Estructura'] && (
+                <HelpTooltip text={helpData.kpisHelp['Estructura']} align="center" />
+              )}
+            </div>
             <div className="flex items-baseline gap-2 mt-0.5">
               <h3 className="text-xl font-bold tracking-tight text-foreground">{stats.subcourseCount}</h3>
               <span className="text-xs text-muted-foreground">
