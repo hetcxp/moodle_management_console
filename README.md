@@ -134,19 +134,28 @@ npm run build:moodle
 ```
 *(El output generado se compila e inyecta directamente en `plugin/management_console/app/`).*
 
-### 5. Sincronización y Despliegue en Moodle LTS
-El proyecto cuenta con automatización integral vía Puppeteer para verificar e instalar el plugin compilado directamente en el entorno de Moodle LTS:
+### 5. Sincronización y Despliegue Multi-Entorno
+Las credenciales de despliegue multi-entorno (`MOODLE_URL`, `MOODLE_USER`, `MOODLE_PASS`) se gestionan centralmente en **GitHub Environments** (`lts`, `viasano`, `mopcuy`, `cristalcash`, `byg`, `goacademy`, `muller`, `musk`, `rasacademy`, `inspiringacademy`), eliminando la necesidad de mantener archivos `.env.<target>` con secretos en disco local.
+
+Las auditorías de paridad (`check-only`) y los despliegues (`deploy`) se ejecutan en la nube sin carga local mediante [`.github/workflows/moodle-headless-deploy.yml`](.github/workflows/moodle-headless-deploy.yml):
 
 ```bash
-# Auditar paridad entre versiones locales y servidor LTS
-npm run moodle:check
+# 1. Auditar paridad de versiones sin mutar instancias remotas (check-only)
+gh workflow run moodle-headless-deploy.yml -f targets=lts,viasano -f mode=check-only
 
-# Empaquetar, instalar y verificar paridad en Moodle LTS
-npm run moodle:sync
+# 2. Desplegar plugin compilado hacia uno o más targets (deploy)
+gh workflow run moodle-headless-deploy.yml -f targets=lts,viasano -f mode=deploy
 
-# Ejecutar frontend contra el backend de Moodle LTS mediante proxy
-npm run dev:lts
+# 3. Monitorear ejecución y descargar logs/capturas de un target fallido
+gh run watch <run-id>
+gh run download <run-id> -n deploy-logs-<target> -D scratch/ci-logs/<target>
+
+# 4. Rotar o actualizar un secreto en un entorno específico
+gh secret set MOODLE_PASS --env <target>
 ```
+
+- **Skill bajo demanda:** [`.agents/skills/moodle-headless-deploy/SKILL.md`](.agents/skills/moodle-headless-deploy/SKILL.md) documenta flags (`plugin`, `force`, `skip_build`, `targets=all`) y recuperación de fallos.
+- **Fallback local opcional:** si no hay acceso a CI, usar `.agents/skills/moodle-headless-deploy/scripts/run_deploy.mjs` con `SKIP_BUILD=1` y `--concurrency 1` (ej. `SKIP_BUILD=1 node .agents/skills/moodle-headless-deploy/scripts/run_deploy.mjs --targets lts --check-only --concurrency 1`). Para desarrollo local del frontend contra LTS sigue disponible `npm run dev:lts`.
 
 ### 6. Licenciamiento
 El plugin valida licencias criptográficas Ed25519 vinculadas al `siteidentifier` de la instalación de Moodle. La activación y estado de la licencia se gestionan desde el panel de administración o modal de licencia del plugin.
