@@ -135,7 +135,7 @@ npm run build:moodle
 *(El output generado se compila e inyecta directamente en `plugin/management_console/app/`).*
 
 ### 5. Sincronización y Despliegue Multi-Entorno
-Las credenciales de despliegue multi-entorno (`MOODLE_URL`, `MOODLE_USER`, `MOODLE_PASS`) se gestionan centralmente en **GitHub Environments** (`lts`, `viasano`, `mopcuy`, `cristalcash`, `byg`, `goacademy`, `muller`, `musk`, `rasacademy`, `inspiringacademy`), eliminando la necesidad de mantener archivos `.env.<target>` con secretos en disco local.
+Las credenciales de despliegue multi-entorno (`MOODLE_URL`, `MOODLE_USER`, `MOODLE_PASS`) se gestionan centralmente en **GitHub Environments** (`lts`, `viasano`, `mopcuy`, `cristalcash`, `byg`, `goacademy`, `muller`, `musk`, `rasacademy`, `inspiringacademy`, `academiafertil`), eliminando la necesidad de mantener archivos `.env.<target>` con secretos en disco local.
 
 Las auditorías de paridad (`check-only`) y los despliegues (`deploy`) se ejecutan en la nube sin carga local mediante [`.github/workflows/moodle-headless-deploy.yml`](.github/workflows/moodle-headless-deploy.yml):
 

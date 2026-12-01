@@ -19,7 +19,7 @@ description: Orquesta la auditoría de versiones y el despliegue controlado de p
 ## Vía Principal: GitHub Actions via `gh` CLI (0% carga en Mac)
 
 ### 1. Configuración única de secretos por Environment
-Configurar una única vez `MOODLE_USER` y `MOODLE_PASS` en cada GitHub Environment (`lts`, `viasano`, `mopcuy`, `cristalcash`, `byg`, `goacademy`, `muller`, `musk`, `rasacademy`, `inspiringacademy`). Opcionalmente definir `MOODLE_URL` si difiere de la URL por defecto del target:
+Configurar una única vez `MOODLE_USER` y `MOODLE_PASS` en cada GitHub Environment (`lts`, `viasano`, `mopcuy`, `cristalcash`, `byg`, `goacademy`, `muller`, `musk`, `rasacademy`, `inspiringacademy`, `academiafertil`). Opcionalmente definir `MOODLE_URL` si difiere de la URL por defecto del target:
 ```bash
 gh secret set MOODLE_USER --env lts
 gh secret set MOODLE_PASS --env lts

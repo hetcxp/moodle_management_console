@@ -26,7 +26,8 @@ const TARGETS = [
   { id: 'muller', url: 'https://academiamuller.online', env: '.env.muller' },
   { id: 'musk', url: 'https://campus.escuelamusk.com', env: '.env.musk' },
   { id: 'rasacademy', url: 'https://rasacademy.online', env: '.env.rasacademy' },
-  { id: 'inspiringacademy', url: 'https://inspiringacademy.online', env: '.env.inspiringacademy' }
+  { id: 'inspiringacademy', url: 'https://inspiringacademy.online', env: '.env.inspiringacademy' },
+  { id: 'academiafertil', url: 'https://academiafertil.online', env: '.env.academiafertil' }
 ];
 
 function printUsage() {

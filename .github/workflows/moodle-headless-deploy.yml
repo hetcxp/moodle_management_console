@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       targets:
-        description: 'Targets separados por coma (lts,viasano,mopcuy,cristalcash,byg,goacademy,muller,musk,rasacademy,inspiringacademy) o "all"'
+        description: 'Targets separados por coma (lts,viasano,mopcuy,cristalcash,byg,goacademy,muller,musk,rasacademy,inspiringacademy,academiafertil) o "all"'
         required: true
         default: 'lts'
         type: string
@@ -71,6 +71,7 @@ jobs:
               {"target": "musk", "url": "https://campus.escuelamusk.com"},
               {"target": "rasacademy", "url": "https://rasacademy.online"},
               {"target": "inspiringacademy", "url": "https://inspiringacademy.online"},
+              {"target": "academiafertil", "url": "https://academiafertil.online"},
           ]
           BY_ID = {item["target"]: item for item in ALLOWLIST}
 
