@@ -87,7 +87,7 @@ function getLocalPlugins() {
 
     const componentMatch = content.match(/\$plugin->component\s*=\s*['"]([^'"]+)['"]/);
     const versionMatch = content.match(/\$plugin->version\s*=\s*([0-9]+)/);
-    const releaseMatch = content.match(/\$plugin->release\s*=\s*['"]([^'"]+)['"]/);
+    const releaseMatch = content.match(/\$plugin->release\s*=\s*(?:['"]([^'"]+)['"]|([0-9]+(?:\.[0-9]+)?))/);
     const requiresMatch = content.match(/\$plugin->requires\s*=\s*([0-9]+)/);
 
     if (!componentMatch || !versionMatch) {
@@ -105,7 +105,7 @@ function getLocalPlugins() {
       dirPath: path.join(pluginsBaseDir, pluginDirName),
       component,
       version: parseInt(versionMatch[1], 10),
-      release: releaseMatch ? releaseMatch[1].trim() : 'N/A',
+      release: releaseMatch ? (releaseMatch[1] ?? releaseMatch[2]).trim() : 'N/A',
       requires: requiresMatch ? parseInt(requiresMatch[1], 10) : null
     });
   }
