@@ -31,6 +31,11 @@ on:
         required: false
         default: false
         type: boolean
+      extra_github_plugins:
+        description: 'Plugins externos desde GitHub en orden de instalación (owner/repo@ref:dirname separados por coma)'
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: read
@@ -215,6 +220,77 @@ jobs:
             exit 1
           fi
 
+      - name: Fetch extra GitHub plugins
+        id: extra_plugins
+        if: inputs.extra_github_plugins != ''
+        env:
+          INPUT_EXTRA_PLUGINS: ${{ inputs.extra_github_plugins }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          import shutil
+          import subprocess
+          import sys
+          from pathlib import Path
+
+          ENTRY_RE = re.compile(r"^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+@[A-Za-z0-9._/-]+:[a-z0-9_]+$")
+          COMPONENT_RE = re.compile(r"^\s*\$plugin->component\s*=\s*['\"]([a-z0-9_]+)['\"]", re.MULTILINE)
+
+          raw = os.environ.get("INPUT_EXTRA_PLUGINS", "")
+          entries = [item.strip() for item in raw.split(",") if item.strip()]
+          if not entries:
+              print("::error::El input 'extra_github_plugins' no contiene entradas válidas.", file=sys.stderr)
+              sys.exit(1)
+
+          components = []
+          for entry in entries:
+              if not ENTRY_RE.fullmatch(entry):
+                  print(
+                      f"::error::Entrada inválida en extra_github_plugins: '{entry}'. Formato requerido: owner/repo@ref:dirname",
+                      file=sys.stderr,
+                  )
+                  sys.exit(1)
+
+              repo, rest = entry.split("@", 1)
+              ref, dirname = rest.split(":", 1)
+              target_dir = Path("plugin") / dirname
+
+              if target_dir.exists():
+                  shutil.rmtree(target_dir)
+
+              url = f"https://github.com/{repo}.git"
+              print(f"Clonando {repo}@{ref} en {target_dir}...")
+              subprocess.run(
+                  ["git", "clone", "--depth", "1", "--branch", ref, url, str(target_dir)],
+                  check=True,
+              )
+
+              git_dir = target_dir / ".git"
+              if git_dir.exists():
+                  shutil.rmtree(git_dir)
+
+              version_file = target_dir / "version.php"
+              if not version_file.is_file():
+                  print(f"::error::No existe {version_file} tras clonar {repo}@{ref}.", file=sys.stderr)
+                  sys.exit(1)
+
+              content = version_file.read_text(encoding="utf-8", errors="replace")
+              content_no_block_comments = re.sub(r"/\*.*?\*/", "", content, flags=re.DOTALL)
+              match = COMPONENT_RE.search(content_no_block_comments)
+              if not match:
+                  print(f"::error::No se pudo extraer $plugin->component desde {version_file}.", file=sys.stderr)
+                  sys.exit(1)
+
+              component = match.group(1)
+              print(f"Detectado componente: {component} ({target_dir})")
+              components.append(component)
+
+          joined = ",".join(components)
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"components={joined}\n")
+          PY
+
       - name: Run Moodle headless sync (${{ inputs.mode }})
         id: sync
         env:
@@ -227,23 +303,36 @@ jobs:
           INPUT_MODE: ${{ inputs.mode }}
           INPUT_FORCE: ${{ inputs.force }}
           INPUT_PLUGIN: ${{ inputs.plugin }}
+          EXTRA_COMPONENTS: ${{ steps.extra_plugins.outputs.components }}
           TARGET_ID: ${{ matrix.target }}
         run: |
           set -o pipefail
           mkdir -p scratch
-          ARGS=(scripts/sync-moodle-plugins.js --url "$MOODLE_URL")
+          BASE_ARGS=(scripts/sync-moodle-plugins.js --url "$MOODLE_URL")
           if [ "$INPUT_MODE" = "check-only" ]; then
-            ARGS+=(--check-only)
+            BASE_ARGS+=(--check-only)
           else
-            ARGS+=(--confirm-target)
+            BASE_ARGS+=(--confirm-target)
           fi
           if [ "$INPUT_FORCE" = "true" ]; then
-            ARGS+=(--force)
+            BASE_ARGS+=(--force)
           fi
-          if [ -n "$INPUT_PLUGIN" ]; then
-            ARGS+=(--plugin "$INPUT_PLUGIN")
+
+          if [ -n "$EXTRA_COMPONENTS" ] && [ -z "$INPUT_PLUGIN" ]; then
+            : > "scratch/deploy_worker_${TARGET_ID}.log"
+            IFS=',' read -ra COMP_LIST <<< "$EXTRA_COMPONENTS"
+            for comp in "${COMP_LIST[@]}"; do
+              [ -z "$comp" ] && continue
+              echo "=== Syncing extra plugin: ${comp} ===" | tee -a "scratch/deploy_worker_${TARGET_ID}.log"
+              node "${BASE_ARGS[@]}" --plugin "$comp" 2>&1 | tee -a "scratch/deploy_worker_${TARGET_ID}.log"
+            done
+          else
+            ARGS=("${BASE_ARGS[@]}")
+            if [ -n "$INPUT_PLUGIN" ]; then
+              ARGS+=(--plugin "$INPUT_PLUGIN")
+            fi
+            node "${ARGS[@]}" 2>&1 | tee "scratch/deploy_worker_${TARGET_ID}.log"
           fi
-          node "${ARGS[@]}" 2>&1 | tee "scratch/deploy_worker_${TARGET_ID}.log"
 
       - name: Upload deploy logs and diagnostic screenshots
         if: always()

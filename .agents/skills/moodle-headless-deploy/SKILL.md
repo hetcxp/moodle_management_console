@@ -49,6 +49,14 @@ gh workflow run moodle-headless-deploy.yml \
   -f force=false \
   -f skip_build=false
 ```
+Despliegue ordenado de plugins externos desde GitHub (`extra_github_plugins` en formato `owner/repo@ref:dirname` separados por coma, respetando el orden de instalación cuando `plugin` está vacío):
+```bash
+gh workflow run moodle-headless-deploy.yml \
+  -f targets=lts \
+  -f mode=deploy \
+  -f skip_build=true \
+  -f extra_github_plugins="owner/moodle-mod_subcourse@main:subcourse,owner/moodle-local_subcourseenrol@main:subcourseenrol"
+```
 
 ### 3. Monitorear y descargar logs/capturas solo de fallos
 Obtener el último run y observar su progreso en tiempo real:
