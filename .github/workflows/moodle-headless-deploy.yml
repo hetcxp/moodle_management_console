@@ -1,0 +1,278 @@
+name: Moodle Headless Deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      targets:
+        description: 'Targets separados por coma (lts,viasano,mopcuy,cristalcash,byg,goacademy,muller,musk,rasacademy,inspiringacademy) o "all"'
+        required: true
+        default: 'lts'
+        type: string
+      mode:
+        description: 'Modo de ejecución (check-only o deploy)'
+        required: true
+        default: 'check-only'
+        type: choice
+        options:
+          - check-only
+          - deploy
+      plugin:
+        description: 'Plugin específico dentro de ./plugin/ (vacío = todos)'
+        required: false
+        default: ''
+        type: string
+      force:
+        description: 'Forzar reinstalación aunque la versión coincida (--force)'
+        required: false
+        default: false
+        type: boolean
+      skip_build:
+        description: 'Omitir npm run build:moodle y usar assets ya versionados'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: moodle-headless-deploy-${{ inputs.mode }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: Prepare Matrix & Moodle Bundle
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.resolve-targets.outputs.matrix }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve and validate targets
+        id: resolve-targets
+        env:
+          RAW_TARGETS: ${{ inputs.targets }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import sys
+
+          ALLOWLIST = [
+              {"target": "lts", "url": "https://lts.academyfactory.online"},
+              {"target": "viasano", "url": "https://academiaviasano.online"},
+              {"target": "mopcuy", "url": "https://mopcuy.academyfactory.online"},
+              {"target": "cristalcash", "url": "https://cristalcash.academyfactory.online"},
+              {"target": "byg", "url": "https://academiabyg.online"},
+              {"target": "goacademy", "url": "https://go-academy.online"},
+              {"target": "muller", "url": "https://academiamuller.online"},
+              {"target": "musk", "url": "https://campus.escuelamusk.com"},
+              {"target": "rasacademy", "url": "https://rasacademy.online"},
+              {"target": "inspiringacademy", "url": "https://inspiringacademy.online"},
+          ]
+          BY_ID = {item["target"]: item for item in ALLOWLIST}
+
+          raw = (os.environ.get("RAW_TARGETS") or "").strip().lower()
+          if not raw:
+              print("::error::El input 'targets' no puede estar vacío.", file=sys.stderr)
+              sys.exit(1)
+
+          if raw == "all":
+              selected = ALLOWLIST
+          else:
+              tokens = [t.strip() for t in raw.split(",") if t.strip()]
+              if not tokens:
+                  print("::error::No se especificaron targets válidos.", file=sys.stderr)
+                  sys.exit(1)
+              invalid = [t for t in tokens if t not in BY_ID]
+              if invalid:
+                  allowed = ", ".join(BY_ID.keys())
+                  print(
+                      f"::error::Target(s) inválido(s): {', '.join(invalid)}. Permitidos: {allowed}, o 'all'.",
+                      file=sys.stderr,
+                  )
+                  sys.exit(1)
+              seen = set()
+              selected = []
+              for t in tokens:
+                  if t not in seen:
+                      seen.add(t)
+                      selected.append(BY_ID[t])
+
+          matrix_json = json.dumps(selected, separators=(",", ":"))
+          print(f"Targets resueltos ({len(selected)}): {', '.join(x['target'] for x in selected)}")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"matrix={matrix_json}\n")
+          PY
+
+      - name: Setup Node.js
+        if: inputs.skip_build != true
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22.x'
+          cache: 'npm'
+
+      - name: Install dependencies
+        if: inputs.skip_build != true
+        run: npm ci
+
+      - name: Build Moodle UI Bundle
+        if: inputs.skip_build != true
+        run: npm run build:moodle
+
+      - name: Upload Moodle plugin build artifact
+        if: inputs.skip_build != true
+        uses: actions/upload-artifact@v4
+        with:
+          name: moodle-plugin-build
+          path: plugin/management_console/app
+          retention-days: 1
+          if-no-files-found: error
+
+  deploy:
+    name: Deploy (${{ matrix.target }})
+    needs: prepare
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include: ${{ fromJson(needs.prepare.outputs.matrix) }}
+    environment: ${{ matrix.target }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22.x'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Clean tracked Moodle bundle before artifact restore
+        if: inputs.skip_build != true
+        run: rm -rf plugin/management_console/app
+
+      - name: Download Moodle plugin build artifact
+        if: inputs.skip_build != true
+        uses: actions/download-artifact@v4
+        with:
+          name: moodle-plugin-build
+          path: plugin/management_console/app
+
+      - name: Detect Chrome/Chromium and export CHROME_BIN
+        run: |
+          CHROME_PATH=""
+          for candidate in \
+            "$(command -v google-chrome || true)" \
+            "$(command -v google-chrome-stable || true)" \
+            "$(command -v chromium || true)" \
+            "$(command -v chromium-browser || true)" \
+            "/usr/bin/google-chrome" \
+            "/usr/bin/google-chrome-stable" \
+            "/usr/bin/chromium" \
+            "/usr/bin/chromium-browser" \
+            "/snap/bin/chromium"; do
+            if [ -n "$candidate" ] && [ -x "$candidate" ]; then
+              CHROME_PATH="$candidate"
+              break
+            fi
+          done
+
+          if [ -z "$CHROME_PATH" ]; then
+            echo "Chrome/Chromium no encontrado en el runner; instalando google-chrome-stable..."
+            curl -fsSL -o /tmp/google-chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq /tmp/google-chrome.deb
+            rm -f /tmp/google-chrome.deb
+            CHROME_PATH="$(command -v google-chrome || true)"
+          fi
+
+          if [ -z "$CHROME_PATH" ] || [ ! -x "$CHROME_PATH" ]; then
+            echo "::error::No se encontró ni se pudo instalar google-chrome/chromium en ubuntu-latest."
+            exit 1
+          fi
+
+          echo "CHROME_BIN=$CHROME_PATH" >> "$GITHUB_ENV"
+          echo "PUPPETEER_EXECUTABLE_PATH=$CHROME_PATH" >> "$GITHUB_ENV"
+          echo "Chrome detectado: $CHROME_PATH"
+
+      - name: Validate required Moodle secrets
+        env:
+          CHECK_USER: ${{ secrets.MOODLE_USER }}
+          CHECK_PASS: ${{ secrets.MOODLE_PASS }}
+          TARGET_ID: ${{ matrix.target }}
+        run: |
+          if [ -z "$CHECK_USER" ] || [ -z "$CHECK_PASS" ]; then
+            echo "::error::Faltan secretos MOODLE_USER y/o MOODLE_PASS en el Environment '${TARGET_ID}'. Configúralos con: gh secret set MOODLE_USER --env ${TARGET_ID} && gh secret set MOODLE_PASS --env ${TARGET_ID}"
+            exit 1
+          fi
+
+      - name: Run Moodle headless sync (${{ inputs.mode }})
+        id: sync
+        env:
+          MOODLE_URL: ${{ secrets.MOODLE_URL || matrix.url }}
+          MOODLE_USER: ${{ secrets.MOODLE_USER }}
+          MOODLE_PASS: ${{ secrets.MOODLE_PASS }}
+          SKIP_BUILD: '1'
+          CONFIRM_TARGET: '1'
+          HEADLESS: 'true'
+          INPUT_MODE: ${{ inputs.mode }}
+          INPUT_FORCE: ${{ inputs.force }}
+          INPUT_PLUGIN: ${{ inputs.plugin }}
+          TARGET_ID: ${{ matrix.target }}
+        run: |
+          set -o pipefail
+          mkdir -p scratch
+          ARGS=(scripts/sync-moodle-plugins.js --url "$MOODLE_URL")
+          if [ "$INPUT_MODE" = "check-only" ]; then
+            ARGS+=(--check-only)
+          else
+            ARGS+=(--confirm-target)
+          fi
+          if [ "$INPUT_FORCE" = "true" ]; then
+            ARGS+=(--force)
+          fi
+          if [ -n "$INPUT_PLUGIN" ]; then
+            ARGS+=(--plugin "$INPUT_PLUGIN")
+          fi
+          node "${ARGS[@]}" 2>&1 | tee "scratch/deploy_worker_${TARGET_ID}.log"
+
+      - name: Upload deploy logs and diagnostic screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: deploy-logs-${{ matrix.target }}
+          path: scratch/
+          retention-days: 7
+          if-no-files-found: ignore
+
+      - name: Write step summary
+        if: always()
+        env:
+          TARGET_ID: ${{ matrix.target }}
+          TARGET_URL: ${{ secrets.MOODLE_URL || matrix.url }}
+          INPUT_MODE: ${{ inputs.mode }}
+          SYNC_OUTCOME: ${{ steps.sync.outcome }}
+        run: |
+          {
+            echo "### Target: \`${TARGET_ID}\`"
+            echo "- **URL:** ${TARGET_URL}"
+            echo "- **Modo:** \`${INPUT_MODE}\`"
+            echo "- **Resultado:** ${SYNC_OUTCOME}"
+            if [ -f "scratch/deploy_worker_${TARGET_ID}.log" ]; then
+              echo ""
+              echo "<details><summary>Últimas 40 líneas del log</summary>"
+              echo ""
+              echo '```text'
+              tail -n 40 "scratch/deploy_worker_${TARGET_ID}.log"
+              echo '```'
+              echo "</details>"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
