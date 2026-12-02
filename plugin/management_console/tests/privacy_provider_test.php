@@ -110,12 +110,22 @@ final class privacy_provider_test extends \core_privacy\tests\provider_testcase 
     }
 
     /**
+     * Fetch a feedback ticket record by ID.
+     *
+     * @param int $ticketid Feedback ticket ID.
+     * @return \stdClass|false Feedback ticket record or false if not found.
+     */
+    private function get_feedback_ticket(int $ticketid): \stdClass|false {
+        global $DB;
+        return $DB->get_record('tool_mng_feedback', ['id' => $ticketid]);
+    }
+
+    /**
      * Test deleting user data anonymizes records and preserves ticket content.
      *
      * @return void
      */
     public function test_delete_data_for_user_anonymizes_and_preserves_ticket(): void {
-        global $DB;
         $this->resetAfterTest(true);
 
         $user = $this->getDataGenerator()->create_user();
@@ -153,7 +163,7 @@ final class privacy_provider_test extends \core_privacy\tests\provider_testcase 
         provider::delete_data_for_user($approvedcontextlist);
 
         // Verify ticket still exists in tool_mng_feedback.
-        $record = $DB->get_record('tool_mng_feedback', ['id' => $ticketid]);
+        $record = $this->get_feedback_ticket($ticketid);
         $this->assertNotEmpty($record);
         $this->assertSame(0, (int)$record->userid);
         $this->assertNull($record->useragent);
@@ -173,7 +183,7 @@ final class privacy_provider_test extends \core_privacy\tests\provider_testcase 
      * @return void
      */
     public function test_delete_assigned_admin_reassigns_to_primary_admin(): void {
-        global $CFG, $DB;
+        global $CFG;
         $this->resetAfterTest(true);
 
         $primaryadmin = get_admin();
@@ -197,7 +207,7 @@ final class privacy_provider_test extends \core_privacy\tests\provider_testcase 
             'assignedto'  => $secondaryadmin->id,
         ]);
 
-        $ticketbefore = $DB->get_record('tool_mng_feedback', ['id' => $ticketid]);
+        $ticketbefore = $this->get_feedback_ticket($ticketid);
         $this->assertSame((int)$secondaryadmin->id, (int)$ticketbefore->assignedto);
 
         // Execute delete_data_for_user for the secondary admin.
@@ -205,7 +215,7 @@ final class privacy_provider_test extends \core_privacy\tests\provider_testcase 
         provider::delete_data_for_user($approvedcontextlist);
 
         // Verify ticket was reassigned to primary admin.
-        $updated = $DB->get_record('tool_mng_feedback', ['id' => $ticketid]);
+        $updated = $this->get_feedback_ticket($ticketid);
         $this->assertNotEmpty($updated);
         $this->assertSame((int)$primaryadmin->id, (int)$updated->assignedto);
         $this->assertSame((int)$submitter->id, (int)$updated->userid);
@@ -217,7 +227,6 @@ final class privacy_provider_test extends \core_privacy\tests\provider_testcase 
      * @return void
      */
     public function test_delete_data_for_users(): void {
-        global $DB;
         $this->resetAfterTest(true);
 
         $user1 = $this->getDataGenerator()->create_user();
@@ -238,8 +247,8 @@ final class privacy_provider_test extends \core_privacy\tests\provider_testcase 
         $approveduserlist = new approved_userlist($sysctx, 'tool_management_console', [$user1->id, $user2->id]);
         provider::delete_data_for_users($approveduserlist);
 
-        $rec1 = $DB->get_record('tool_mng_feedback', ['id' => $ticket1]);
-        $rec2 = $DB->get_record('tool_mng_feedback', ['id' => $ticket2]);
+        $rec1 = $this->get_feedback_ticket($ticket1);
+        $rec2 = $this->get_feedback_ticket($ticket2);
 
         $this->assertSame(0, (int)$rec1->userid);
         $this->assertSame(0, (int)$rec2->userid);

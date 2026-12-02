@@ -66,6 +66,35 @@ class course_enrolment_repository {
     }
 
     /**
+     * Build an optional SQL AND IN (...) filter for a user ID column.
+     *
+     * @param array $userids User IDs list.
+     * @param string $column SQL column reference.
+     * @param array $params Existing named query parameters.
+     * @return array Tuple of SQL fragment and merged parameters.
+     */
+    private static function build_user_in_filter(array $userids, string $column, array $params): array {
+        global $DB;
+        if (empty($userids)) {
+            return ['', $params];
+        }
+        [$inus, $uparams] = $DB->get_in_or_equal($userids, SQL_PARAMS_NAMED, 'u');
+        return [" AND $column $inus", array_merge($params, $uparams)];
+    }
+
+    /**
+     * Fetch records using a parameterized SQL query.
+     *
+     * @param string $sql SQL query string.
+     * @param array $params Named SQL parameters.
+     * @return array Record objects indexed by first column.
+     */
+    private static function fetch_records_sql(string $sql, array $params = []): array {
+        global $DB;
+        return $DB->get_records_sql($sql, $params);
+    }
+
+    /**
      * Get mapping of course user IDs to their cohort IDs.
      *
      * @param int $courseid
@@ -74,13 +103,7 @@ class course_enrolment_repository {
      */
     public static function get_course_user_cohort_map(int $courseid, array $userids = []): array {
         global $DB;
-        $params = ['courseid' => $courseid];
-        $usersql = '';
-        if (!empty($userids)) {
-            [$inus, $uparams] = $DB->get_in_or_equal($userids, SQL_PARAMS_NAMED, 'u');
-            $usersql = " AND ue.userid $inus";
-            $params = array_merge($params, $uparams);
-        }
+        [$usersql, $params] = self::build_user_in_filter($userids, 'ue.userid', ['courseid' => $courseid]);
         $sql = "
             SELECT ue.userid, e.customint1 as cohortid
               FROM {user_enrolments} ue
@@ -104,21 +127,14 @@ class course_enrolment_repository {
      * @return array
      */
     public static function get_course_all_enrolments(int $courseid, array $userids = []): array {
-        global $DB;
-        $params = ['courseid' => $courseid];
-        $usersql = '';
-        if (!empty($userids)) {
-            [$inus, $uparams] = $DB->get_in_or_equal($userids, SQL_PARAMS_NAMED, 'u');
-            $usersql = " AND ue.userid $inus";
-            $params = array_merge($params, $uparams);
-        }
+        [$usersql, $params] = self::build_user_in_filter($userids, 'ue.userid', ['courseid' => $courseid]);
         $sql = "
             SELECT ue.id, ue.userid, e.enrol as method, ue.status, ue.timestart, ue.timeend, ue.timecreated
               FROM {user_enrolments} ue
               JOIN {enrol} e ON e.id = ue.enrolid
              WHERE e.courseid = :courseid $usersql
         ";
-        return $DB->get_records_sql($sql, $params);
+        return self::fetch_records_sql($sql, $params);
     }
 
     /**
@@ -129,14 +145,7 @@ class course_enrolment_repository {
      * @return array
      */
     public static function get_course_user_roles_map(int $courseid, array $userids = []): array {
-        global $DB;
-        $params = ['courseid' => $courseid];
-        $usersql = '';
-        if (!empty($userids)) {
-            [$inus, $uparams] = $DB->get_in_or_equal($userids, SQL_PARAMS_NAMED, 'u');
-            $usersql = " AND ra.userid $inus";
-            $params = array_merge($params, $uparams);
-        }
+        [$usersql, $params] = self::build_user_in_filter($userids, 'ra.userid', ['courseid' => $courseid]);
         $sql = "
             SELECT ra.userid, r.shortname
               FROM {role_assignments} ra
@@ -144,7 +153,7 @@ class course_enrolment_repository {
               JOIN {context} ctx ON ctx.id = ra.contextid
              WHERE ctx.contextlevel = 50 AND ctx.instanceid = :courseid $usersql
         ";
-        $assignments = $DB->get_records_sql($sql, $params);
+        $assignments = self::fetch_records_sql($sql, $params);
         $map = [];
         foreach ($assignments as $ra) {
             $map[$ra->userid][] = $ra->shortname;
@@ -165,13 +174,7 @@ class course_enrolment_repository {
             return [];
         }
         [$incmids, $cmparams] = $DB->get_in_or_equal($cmids, SQL_PARAMS_NAMED, 'cm');
-        $params = $cmparams;
-        $usersql = '';
-        if (!empty($userids)) {
-            [$inus, $uparams] = $DB->get_in_or_equal($userids, SQL_PARAMS_NAMED, 'u');
-            $usersql = " AND userid $inus";
-            $params = array_merge($params, $uparams);
-        }
+        [$usersql, $params] = self::build_user_in_filter($userids, 'userid', $cmparams);
         $sql = "
             SELECT userid, COUNT(DISTINCT coursemoduleid) as completedcount
               FROM {course_modules_completion}
@@ -279,6 +282,349 @@ class course_enrolment_repository {
     }
 
     /**
+     * Roll back a delegated transaction while propagating distinct rollback errors.
+     *
+     * @param \moodle_transaction $transaction Active transaction handle.
+     * @param \Throwable $cause Original exception triggering rollback.
+     * @return void
+     */
+    private static function rollback_transaction(\moodle_transaction $transaction, \Throwable $cause): void {
+        try {
+            $transaction->rollback($cause);
+        } catch (\Throwable $rollbackex) {
+            if ($rollbackex !== $cause) {
+                throw $rollbackex;
+            }
+        }
+    }
+
+    /**
+     * Execute a batch enrolment callback inside a delegated DB transaction.
+     *
+     * @param callable $callback Callback returning the number of affected records.
+     * @param bool $includeaffectedonsuccess Whether to include affectedcount in the success payload.
+     * @return array Result payload with success, message, and optional affectedcount.
+     */
+    private static function execute_in_transaction(callable $callback, bool $includeaffectedonsuccess = true): array {
+        global $DB;
+        $transaction = $DB->start_delegated_transaction();
+        try {
+            $affected = (int)$callback();
+            $transaction->allow_commit();
+        } catch (\Throwable $e) {
+            self::rollback_transaction($transaction, $e);
+            debugging($e->getMessage(), DEBUG_DEVELOPER);
+            return ['success' => false, 'message' => $e->getMessage(), 'affectedcount' => 0];
+        }
+
+        $result = [
+            'success' => true,
+            'message' => "Successfully processed $affected enrolments",
+        ];
+        if ($includeaffectedonsuccess) {
+            $result['affectedcount'] = $affected;
+        }
+        return $result;
+    }
+
+    /**
+     * Resolve option values against defaults without losing null safety.
+     *
+     * @param array $options Caller-supplied options array.
+     * @param array $defaults Default values keyed by option name.
+     * @return array Resolved options map.
+     */
+    private static function extract_batch_options(array $options, array $defaults): array {
+        $resolved = [];
+        foreach ($defaults as $key => $default) {
+            $resolved[$key] = isset($options[$key]) ? $options[$key] : $default;
+        }
+        return $resolved;
+    }
+
+    /**
+     * Find the active manual enrolment instance for a course.
+     *
+     * @param int $courseid Course ID.
+     * @return \stdClass|null Manual enrol instance record or null if missing.
+     */
+    private static function get_manual_enrol_instance(int $courseid): ?\stdClass {
+        $instances = enrol_get_instances($courseid, true);
+        foreach ($instances as $instance) {
+            if ($instance->enrol === 'manual') {
+                return $instance;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Determine whether an action requires an existing manual enrol instance.
+     *
+     * @param string $action Batch action identifier.
+     * @return bool True if manual enrolment instance is required.
+     */
+    private static function requires_manual_instance(string $action): bool {
+        return in_array($action, ['add', 'remove', 'suspend', 'activate', 'set_expiration'], true);
+    }
+
+    /**
+     * Apply a single manual enrolment action for a user on a course instance.
+     *
+     * @param \enrol_plugin $enrol Manual enrolment plugin instance.
+     * @param \stdClass $instance Course manual enrolment instance.
+     * @param string $action Action identifier.
+     * @param int $userid Target user ID.
+     * @param int|null $roleid Student role ID for add action.
+     * @param int $timestart Enrolment start timestamp.
+     * @param int $timeend Enrolment end timestamp.
+     * @return int 1 if processed, 0 if action did not apply.
+     */
+    private static function apply_manual_enrolment_action(
+        \enrol_plugin $enrol,
+        \stdClass $instance,
+        string $action,
+        int $userid,
+        ?int $roleid,
+        int $timestart = 0,
+        int $timeend = 0
+    ): int {
+        $statusmap = [
+            'suspend'  => ENROL_USER_SUSPENDED,
+            'activate' => ENROL_USER_ACTIVE,
+        ];
+        if (isset($statusmap[$action])) {
+            $enrol->update_user_enrol($instance, $userid, $statusmap[$action]);
+            return 1;
+        }
+
+        switch ($action) {
+            case 'add':
+                $enrol->enrol_user($instance, $userid, $roleid);
+                return 1;
+            case 'remove':
+                $enrol->unenrol_user($instance, $userid);
+                return 1;
+            case 'update_dates':
+                $enrol->update_user_enrol($instance, $userid, null, $timestart, $timeend);
+                return 1;
+            case 'set_expiration':
+                $enrol->update_user_enrol($instance, $userid, null, null, $timeend);
+                return 1;
+            default:
+                return 0;
+        }
+    }
+
+    /**
+     * Process a batch of courses for a single user within a transaction.
+     *
+     * @param string $action Action identifier.
+     * @param int $userid Target user ID.
+     * @param array $courseids Course IDs to process.
+     * @param \enrol_plugin $enrol Manual enrolment plugin instance.
+     * @param int $timestart Enrolment start timestamp.
+     * @param int $timeend Enrolment end timestamp.
+     * @return int Number of processed enrolments.
+     */
+    private static function apply_user_courses_batch(
+        string $action,
+        int $userid,
+        array $courseids,
+        \enrol_plugin $enrol,
+        int $timestart,
+        int $timeend
+    ): int {
+        $roleid = null;
+        if ($action === 'add') {
+            $rawroleid = user_repository::get_role_id_by_shortname('student');
+            $roleid = $rawroleid !== false ? (int)$rawroleid : null;
+        }
+
+        $affected = 0;
+        foreach ($courseids as $cid) {
+            $coursecontext = \context_course::instance($cid);
+            require_capability('enrol/manual:enrol', $coursecontext);
+
+            $manualinstance = self::get_manual_enrol_instance((int)$cid);
+            if (!$manualinstance) {
+                continue;
+            }
+            $affected += self::apply_manual_enrolment_action(
+                $enrol,
+                $manualinstance,
+                $action,
+                $userid,
+                $roleid,
+                $timestart,
+                $timeend
+            );
+        }
+        return $affected;
+    }
+
+    /**
+     * Resolve or create the target group ID for setgroup actions.
+     *
+     * @param int $courseid Course ID.
+     * @param int $groupid Existing group ID or 0.
+     * @param string $newgroupname Optional new group name when groupid is 0.
+     * @return int Target group ID.
+     */
+    private static function resolve_target_group_id(int $courseid, int $groupid, string $newgroupname): int {
+        global $CFG;
+        if ($groupid !== 0 || empty($newgroupname)) {
+            return $groupid;
+        }
+        require_once($CFG->dirroot . '/group/lib.php');
+        $newgroup = new \stdClass();
+        $newgroup->courseid = $courseid;
+        $newgroup->name = $newgroupname;
+        return (int)groups_create_group($newgroup);
+    }
+
+    /**
+     * Add a user to a course group if target group ID is valid.
+     *
+     * @param int $groupid Target group ID.
+     * @param int $userid User ID.
+     * @return int 1 if added, 0 otherwise.
+     */
+    private static function add_user_to_group(int $groupid, int $userid): int {
+        global $CFG;
+        require_once($CFG->dirroot . '/group/lib.php');
+        if ($groupid <= 0) {
+            return 0;
+        }
+        return groups_add_member($groupid, $userid) ? 1 : 0;
+    }
+
+    /**
+     * Send an instant message to a user within a course context.
+     *
+     * @param int $courseid Course ID.
+     * @param int $userid Recipient user ID.
+     * @param string $messagetext Raw message text.
+     * @return int 1 if sent, 0 otherwise.
+     */
+    private static function send_course_instant_message(int $courseid, int $userid, string $messagetext): int {
+        global $DB, $USER;
+        if (empty($messagetext)) {
+            return 0;
+        }
+        $recipient = $DB->get_record('user', ['id' => $userid]);
+        if (!$recipient) {
+            return 0;
+        }
+        $cleanmsg = clean_text(substr($messagetext, 0, 65535), FORMAT_HTML);
+        $message = new \core\message\message();
+        $message->courseid          = $courseid;
+        $message->component         = 'moodle';
+        $message->name              = 'instantmessage';
+        $message->userfrom          = $USER;
+        $message->userto            = $recipient;
+        $message->subject           = 'Mensaje';
+        $message->fullmessage       = $cleanmsg;
+        $message->fullmessageformat = FORMAT_HTML;
+        $message->fullmessagehtml   = $cleanmsg;
+        $message->smallmessage      = strip_tags($cleanmsg);
+        message_send($message);
+        return 1;
+    }
+
+    /**
+     * Execute a single user operation within batch_course_user_enrolment.
+     *
+     * @param string $action Action identifier.
+     * @param int $courseid Course ID.
+     * @param int $userid Target user ID.
+     * @param \enrol_plugin $enrol Manual enrolment plugin instance.
+     * @param \stdClass|null $manualinstance Course manual enrolment instance.
+     * @param int|null $roleid Student role ID.
+     * @param int $timeend Enrolment end timestamp.
+     * @param int $groupid Target group ID.
+     * @param string $messagetext Message body text.
+     * @return int 1 if processed, 0 otherwise.
+     */
+    private static function process_single_course_user(
+        string $action,
+        int $courseid,
+        int $userid,
+        \enrol_plugin $enrol,
+        ?\stdClass $manualinstance,
+        ?int $roleid,
+        int $timeend,
+        int $groupid,
+        string $messagetext
+    ): int {
+        if ($action === 'setgroup') {
+            return self::add_user_to_group($groupid, $userid);
+        }
+        if ($action === 'message') {
+            return self::send_course_instant_message($courseid, $userid, $messagetext);
+        }
+        if (!$manualinstance) {
+            return 0;
+        }
+        return self::apply_manual_enrolment_action(
+            $enrol,
+            $manualinstance,
+            $action,
+            $userid,
+            $roleid,
+            0,
+            $timeend
+        );
+    }
+
+    /**
+     * Process a batch of users for a single course within a transaction.
+     *
+     * @param string $action Action identifier.
+     * @param int $courseid Course ID.
+     * @param array $userids Target user IDs.
+     * @param array $options Resolved batch options.
+     * @param \enrol_plugin $enrol Manual enrolment plugin instance.
+     * @param \stdClass|null $manualinstance Course manual enrolment instance.
+     * @param int|null $roleid Student role ID.
+     * @return int Number of affected users.
+     */
+    private static function apply_course_users_batch(
+        string $action,
+        int $courseid,
+        array $userids,
+        array $options,
+        \enrol_plugin $enrol,
+        ?\stdClass $manualinstance,
+        ?int $roleid
+    ): int {
+        $timeend = (int)$options['timeend'];
+        $groupid = (int)$options['groupid'];
+        $newgroupname = (string)$options['newgroupname'];
+        $messagetext = (string)$options['message_text'];
+
+        if ($action === 'setgroup') {
+            $groupid = self::resolve_target_group_id($courseid, $groupid, $newgroupname);
+        }
+
+        $affected = 0;
+        foreach ($userids as $uid) {
+            $affected += self::process_single_course_user(
+                $action,
+                $courseid,
+                (int)$uid,
+                $enrol,
+                $manualinstance,
+                $roleid,
+                $timeend,
+                $groupid,
+                $messagetext
+            );
+        }
+        return $affected;
+    }
+
+    /**
      * Executes batch manual enrolments for one user across multiple courses.
      *
      * @param string $action
@@ -288,62 +634,26 @@ class course_enrolment_repository {
      * @return array
      */
     public static function batch_user_course_enrolment(string $action, int $userid, array $courseids, array $options = []): array {
-        global $DB;
         $enrol = enrol_get_plugin('manual');
         if (!$enrol) {
             return ['success' => false, 'message' => 'Manual enrolment plugin is disabled'];
         }
 
-        $timestart = $options['timestart'] ?? 0;
-        $timeend = $options['timeend'] ?? 0;
-        $affected = 0;
-        $transaction = $DB->start_delegated_transaction();
-        try {
-            foreach ($courseids as $cid) {
-                $coursecontext = \context_course::instance($cid);
-                require_capability('enrol/manual:enrol', $coursecontext);
+        $opts = self::extract_batch_options($options, [
+            'timestart' => 0,
+            'timeend'   => 0,
+        ]);
 
-                $instances = enrol_get_instances($cid, true);
-                $manualinstance = null;
-                foreach ($instances as $instance) {
-                    if ($instance->enrol === 'manual') {
-                        $manualinstance = $instance;
-                        break;
-                    }
-                }
-                if ($manualinstance) {
-                    if ($action === 'add') {
-                        $roleid = user_repository::get_role_id_by_shortname('student');
-                        $enrol->enrol_user($manualinstance, $userid, $roleid);
-                        $affected++;
-                    } else if ($action === 'remove') {
-                        $enrol->unenrol_user($manualinstance, $userid);
-                        $affected++;
-                    } else if ($action === 'suspend') {
-                        $enrol->update_user_enrol($manualinstance, $userid, ENROL_USER_SUSPENDED);
-                        $affected++;
-                    } else if ($action === 'activate') {
-                        $enrol->update_user_enrol($manualinstance, $userid, ENROL_USER_ACTIVE);
-                        $affected++;
-                    } else if ($action === 'update_dates') {
-                        $enrol->update_user_enrol($manualinstance, $userid, null, $timestart, $timeend);
-                        $affected++;
-                    }
-                }
-            }
-            $transaction->allow_commit();
-        } catch (\Throwable $e) {
-            try {
-                $transaction->rollback($e);
-            } catch (\Throwable $rollbackex) {
-                if ($rollbackex !== $e) {
-                    throw $rollbackex;
-                }
-            }
-            debugging($e->getMessage(), DEBUG_DEVELOPER);
-            return ['success' => false, 'message' => $e->getMessage(), 'affectedcount' => 0];
-        }
-        return ['success' => true, 'message' => "Successfully processed $affected enrolments"];
+        return self::execute_in_transaction(function () use ($action, $userid, $courseids, $enrol, $opts): int {
+            return self::apply_user_courses_batch(
+                $action,
+                $userid,
+                $courseids,
+                $enrol,
+                (int)$opts['timestart'],
+                (int)$opts['timeend']
+            );
+        }, false);
     }
 
     /**
@@ -356,7 +666,7 @@ class course_enrolment_repository {
      * @return array
      */
     public static function batch_course_user_enrolment(string $action, int $courseid, array $userids, array $options = []): array {
-        global $DB, $CFG;
+        global $DB;
         $coursecontext = \context_course::instance($courseid);
         require_capability('enrol/manual:enrol', $coursecontext);
 
@@ -365,100 +675,39 @@ class course_enrolment_repository {
             return ['success' => false, 'message' => 'Manual enrolment plugin disabled'];
         }
 
-        $instances = enrol_get_instances($courseid, true);
-        $manualinstance = null;
-        foreach ($instances as $instance) {
-            if ($instance->enrol === 'manual') {
-                $manualinstance = $instance;
-                break;
-            }
-        }
-
-        if (!$manualinstance && in_array($action, ['add', 'remove', 'suspend', 'activate', 'set_expiration'])) {
+        $manualinstance = self::get_manual_enrol_instance($courseid);
+        if (!$manualinstance && self::requires_manual_instance($action)) {
             return ['success' => false, 'message' => 'No manual enrolment instance found for course'];
         }
 
-        $timeend = $options['timeend'] ?? 0;
-        $groupid = $options['groupid'] ?? 0;
-        $newgroupname = $options['newgroupname'] ?? '';
-        $messagetext = $options['message_text'] ?? '';
-        $affected = 0;
-        $roleid = $DB->get_field('role', 'id', ['shortname' => 'student']);
+        $opts = self::extract_batch_options($options, [
+            'timeend'      => 0,
+            'groupid'      => 0,
+            'newgroupname' => '',
+            'message_text' => '',
+        ]);
+        $rawroleid = $DB->get_field('role', 'id', ['shortname' => 'student']);
+        $roleid = $rawroleid !== false ? (int)$rawroleid : null;
 
-        $targetgroupid = $groupid;
-
-        $transaction = $DB->start_delegated_transaction();
-        try {
-            if ($action === 'setgroup' && $targetgroupid === 0 && !empty($newgroupname)) {
-                require_once($CFG->dirroot . '/group/lib.php');
-                $newgroup = new \stdClass();
-                $newgroup->courseid = $courseid;
-                $newgroup->name = $newgroupname;
-                $targetgroupid = groups_create_group($newgroup);
-            }
-
-            foreach ($userids as $uid) {
-                if ($action === 'add') {
-                    $enrol->enrol_user($manualinstance, $uid, $roleid);
-                    $affected++;
-                } else if ($action === 'remove') {
-                    $enrol->unenrol_user($manualinstance, $uid);
-                    $affected++;
-                } else if ($action === 'suspend') {
-                    $enrol->update_user_enrol($manualinstance, $uid, ENROL_USER_SUSPENDED);
-                    $affected++;
-                } else if ($action === 'activate') {
-                    $enrol->update_user_enrol($manualinstance, $uid, ENROL_USER_ACTIVE);
-                    $affected++;
-                } else if ($action === 'set_expiration') {
-                    $enrol->update_user_enrol($manualinstance, $uid, null, null, $timeend);
-                    $affected++;
-                } else if ($action === 'setgroup') {
-                    require_once($CFG->dirroot . '/group/lib.php');
-                    if ($targetgroupid > 0) {
-                        if (groups_add_member($targetgroupid, $uid)) {
-                            $affected++;
-                        }
-                    }
-                } else if ($action === 'message') {
-                    global $USER;
-                    $recipient = $DB->get_record('user', ['id' => $uid]);
-                    if ($recipient && !empty($messagetext)) {
-                        $message = new \core\message\message();
-                        $message->courseid          = $courseid;
-                        $message->component         = 'moodle';
-                        $message->name              = 'instantmessage';
-                        $message->userfrom          = $USER;
-                        $message->userto            = $recipient;
-                        $cleanmsg = clean_text(substr($messagetext, 0, 65535), FORMAT_HTML);
-                        $message->subject           = 'Mensaje';
-                        $message->fullmessage       = $cleanmsg;
-                        $message->fullmessageformat = FORMAT_HTML;
-                        $message->fullmessagehtml   = $cleanmsg;
-                        $message->smallmessage      = strip_tags($cleanmsg);
-                        message_send($message);
-                        $affected++;
-                    }
-                }
-            }
-            $transaction->allow_commit();
-        } catch (\Throwable $e) {
-            try {
-                $transaction->rollback($e);
-            } catch (\Throwable $rollbackex) {
-                if ($rollbackex !== $e) {
-                    throw $rollbackex;
-                }
-            }
-            debugging($e->getMessage(), DEBUG_DEVELOPER);
-            return ['success' => false, 'message' => $e->getMessage(), 'affectedcount' => 0];
-        }
-
-        return [
-            'success'       => true,
-            'message'       => "Successfully processed $affected enrolments",
-            'affectedcount' => $affected,
-        ];
+        return self::execute_in_transaction(function () use (
+            $action,
+            $courseid,
+            $userids,
+            $opts,
+            $enrol,
+            $manualinstance,
+            $roleid
+        ): int {
+            return self::apply_course_users_batch(
+                $action,
+                $courseid,
+                $userids,
+                $opts,
+                $enrol,
+                $manualinstance,
+                $roleid
+            );
+        }, true);
     }
 
     /**

@@ -33,14 +33,74 @@ namespace tool_management_console\repository;
  */
 class cohort_repository {
     /**
-     * Get cohorts filtered with pagination.
+     * Decode JSON or array cohort filters safely.
      *
-     * @param array $params Filter and pagination parameters.
-     * @return array Array containing records and total count.
+     * @param array $params Request parameters.
+     * @return array Decoded filters array.
      */
-    public static function get_cohorts_filtered(array $params): array {
-        global $DB;
+    private static function decode_cohort_filters(array $params): array {
+        if (!isset($params['filters'])) {
+            return [];
+        }
+        $rawfilters = $params['filters'];
+        $decoded = is_string($rawfilters) ? json_decode($rawfilters, true) : $rawfilters;
+        return is_array($decoded) ? $decoded : [];
+    }
 
+    /**
+     * Append SQL LIKE conditions for cohort text filters.
+     *
+     * @param array $decodedfilters Decoded filters map.
+     * @param string $where Existing WHERE SQL clause.
+     * @param array $sqlparams Existing named SQL parameters.
+     * @return array Tuple of updated [$where, $sqlparams].
+     */
+    private static function append_cohort_text_filters(array $decodedfilters, string $where, array $sqlparams): array {
+        global $DB;
+        $allowedfilters = ['name' => 'c.name', 'idnumber' => 'c.idnumber'];
+        $filterindex = 1;
+        foreach ($decodedfilters as $key => $value) {
+            if (!array_key_exists($key, $allowedfilters) || $value === '') {
+                continue;
+            }
+            if (is_string($value)) {
+                $fieldname = $allowedfilters[$key];
+                $where .= " AND " . $DB->sql_like($fieldname, ":filterval$filterindex", false, false);
+                $sqlparams["filterval$filterindex"] = '%' . $value . '%';
+            }
+            $filterindex++;
+        }
+        return [$where, $sqlparams];
+    }
+
+    /**
+     * Build SQL condition for empty_only cohort filter.
+     *
+     * @param array $decodedfilters Decoded filters map.
+     * @return string SQL AND fragment or empty string.
+     */
+    private static function build_empty_only_clause(array $decodedfilters): string {
+        if (empty($decodedfilters['empty_only'])) {
+            return '';
+        }
+        $emptyonly = $decodedfilters['empty_only'];
+        if ($emptyonly === '1' || $emptyonly === true) {
+            return " AND NOT EXISTS (SELECT 1 FROM {cohort_members} cm_f WHERE cm_f.cohortid = c.id)";
+        }
+        if ($emptyonly === '0') {
+            return " AND EXISTS (SELECT 1 FROM {cohort_members} cm_f WHERE cm_f.cohortid = c.id)";
+        }
+        return '';
+    }
+
+    /**
+     * Build WHERE clause and SQL parameters for cohort listing queries.
+     *
+     * @param array $params Filter parameters.
+     * @return array Tuple of [$where, $sqlparams].
+     */
+    private static function build_cohort_where_clause(array $params): array {
+        global $DB;
         $where = "1=1";
         $sqlparams = [];
 
@@ -52,47 +112,44 @@ class cohort_repository {
             $sqlparams['s2'] = $like;
         }
 
-        $rawfilters = $params['filters'] ?? null;
-        $decodedfilters = is_string($rawfilters) ? json_decode($rawfilters, true) : ($rawfilters ?? []);
-        if (is_array($decodedfilters) && !empty($decodedfilters)) {
-            $filterindex = 1;
-            $allowedfilters = ['name' => 'c.name', 'idnumber' => 'c.idnumber'];
-            foreach ($decodedfilters as $key => $value) {
-                if (array_key_exists($key, $allowedfilters) && $value !== '') {
-                    $fieldname = $allowedfilters[$key];
-                    if (is_string($value)) {
-                        $where .= " AND " . $DB->sql_like($fieldname, ":filterval$filterindex", false, false);
-                        $sqlparams["filterval$filterindex"] = '%' . $value . '%';
-                    }
-                    $filterindex++;
-                }
-            }
-            if (isset($decodedfilters['empty_only']) && $decodedfilters['empty_only']) {
-                if ($decodedfilters['empty_only'] === '1' || $decodedfilters['empty_only'] === true) {
-                    $where .= " AND NOT EXISTS (SELECT 1 FROM {cohort_members} cm_f WHERE cm_f.cohortid = c.id)";
-                } else if ($decodedfilters['empty_only'] === '0') {
-                    $where .= " AND EXISTS (SELECT 1 FROM {cohort_members} cm_f WHERE cm_f.cohortid = c.id)";
-                }
-            }
+        $decodedfilters = self::decode_cohort_filters($params);
+        if (!empty($decodedfilters)) {
+            [$where, $sqlparams] = self::append_cohort_text_filters($decodedfilters, $where, $sqlparams);
+            $where .= self::build_empty_only_clause($decodedfilters);
         }
 
-        $sortfield = 'c.name';
-        $d = strtoupper($params['dir'] ?? 'ASC') === 'DESC' ? 'DESC' : 'ASC';
-        switch (strtolower($params['sort'] ?? 'name')) {
-            case 'idnumber':
-                $sortfield = 'c.idnumber';
-                break;
-            case 'memberscount':
-                $sortfield = 'memberscount';
-                break;
-            case 'coursescount':
-                $sortfield = 'coursescount';
-                break;
-            case 'name':
-            default:
-                $sortfield = 'c.name';
-                break;
-        }
+        return [$where, $sqlparams];
+    }
+
+    /**
+     * Resolve ORDER BY expression for cohort queries.
+     *
+     * @param array $params Sort and direction parameters.
+     * @return string SQL ORDER BY fragment.
+     */
+    private static function resolve_cohort_order_by(array $params): string {
+        $sortable = [
+            'name' => 'c.name',
+            'idnumber' => 'c.idnumber',
+            'memberscount' => 'memberscount',
+            'coursescount' => 'coursescount',
+        ];
+        $sortkey = isset($params['sort']) ? strtolower((string)$params['sort']) : 'name';
+        $sortfield = isset($sortable[$sortkey]) ? $sortable[$sortkey] : 'c.name';
+        $rawdir = isset($params['dir']) ? strtoupper((string)$params['dir']) : 'ASC';
+        $direction = $rawdir === 'DESC' ? 'DESC' : 'ASC';
+        return "$sortfield $direction";
+    }
+
+    /**
+     * Get cohorts filtered with pagination.
+     *
+     * @param array $params Filter and pagination parameters.
+     * @return array Array containing records and total count.
+     */
+    public static function get_cohorts_filtered(array $params): array {
+        [$where, $sqlparams] = self::build_cohort_where_clause($params);
+        $orderby = self::resolve_cohort_order_by($params);
 
         $sqlselect = "
             SELECT c.id, c.name, c.idnumber, c.description,
@@ -101,16 +158,16 @@ class cohort_repository {
                      WHERE e.enrol = 'cohort' AND e.customint1 = c.id) AS coursescount
               FROM {cohort} c
              WHERE $where
-          ORDER BY $sortfield $d
+          ORDER BY $orderby
         ";
 
         $sqlcount = "SELECT COUNT(c.id) FROM {cohort} c WHERE $where";
-        $totalcount = (int)$DB->count_records_sql($sqlcount, $sqlparams);
+        $totalcount = self::count_cohorts($sqlcount, $sqlparams);
 
-        $page = (int)($params['page'] ?? 0);
-        $perpage = (int)($params['perpage'] ?? 50);
+        $page = isset($params['page']) ? (int)$params['page'] : 0;
+        $perpage = isset($params['perpage']) ? (int)$params['perpage'] : 50;
         $limitfrom = $page * $perpage;
-        $records = $DB->get_records_sql($sqlselect, $sqlparams, $limitfrom, $perpage);
+        $records = self::get_paginated_cohorts($sqlselect, $sqlparams, $limitfrom, $perpage);
 
         return [$records, $totalcount];
     }

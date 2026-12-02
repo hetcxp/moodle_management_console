@@ -25,6 +25,7 @@
 namespace tool_management_console\application\feedback;
 
 use core\message\message;
+use tool_management_console\output\feedback_notification_formatter;
 
 
 /**
@@ -70,60 +71,19 @@ class feedback_notification_service {
         \stdClass $submitter,
         ?string $screenshoturl = null
     ): bool {
-        global $CFG;
-
         $recipient = self::resolve_support_user();
         if (!$recipient || empty($recipient->id)) {
             return false;
         }
 
-        $type = ucfirst($feedback->type ?? 'issue');
-        $subject = "[Consola de Gestión] Nuevo reporte #{$feedbackid}: {$type}";
+        $payload = feedback_notification_formatter::format_support_notification(
+            $feedbackid,
+            $feedback,
+            $submitter,
+            $screenshoturl
+        );
 
-        $text = "Nuevo reporte enviado desde la Consola de Gestión:\n\n";
-        $text .= "Ticket ID: #{$feedbackid}\n";
-        $text .= "Tipo: {$type}\n";
-        $text .= "Usuario: " . fullname($submitter) . " ({$submitter->email})\n";
-        $text .= "Página / Ruta: {$feedback->pageurl}\n";
-        $text .= "Navegador: {$feedback->useragent}\n";
-        $text .= "Resolución: {$feedback->resolution}\n\n";
-        $text .= "Descripción:\n{$feedback->description}\n\n";
-        if ($screenshoturl) {
-            $text .= "Captura de pantalla: {$screenshoturl}\n";
-        }
-
-        $html = "<div style=\"font-family: sans-serif; font-size: 14px; line-height: 1.5;\">";
-        $html .= "<h3 style=\"color: #0f172a; margin-bottom: 8px;\">Nuevo reporte #{$feedbackid} ({$type})</h3>";
-        $html .= "<p><strong>Usuario:</strong> " . s(fullname($submitter)) . " (" . s($submitter->email) . ")<br>";
-        $html .= "<strong>Ruta:</strong> <code>" . s($feedback->pageurl) . "</code><br>";
-        $html .= "<strong>Resolución:</strong> " . s($feedback->resolution) . "</p>";
-        $html .= "<div style=\"background: #f8fafc; border-left: 4px solid #3b82f6; padding: 12px; margin: 12px 0;\">";
-        $html .= nl2br(s($feedback->description));
-        $html .= "</div>";
-        if ($screenshoturl) {
-            $html .= "<p><a href=\"" . s($screenshoturl) . "\" target=\"_blank\" style=\"color: #2563eb; font-weight: bold;\">" .
-                     "Ver captura de pantalla adjunta</a></p>";
-        }
-        $html .= "</div>";
-
-        $message = new message();
-        $message->component         = 'moodle';
-        $message->name              = 'instantmessage';
-        $message->userfrom          = \core_user::get_noreply_user();
-        $message->userto            = $recipient;
-        $message->notification      = 1;
-        $message->subject           = $subject;
-        $message->fullmessage       = $text;
-        $message->fullmessageformat = FORMAT_HTML;
-        $message->fullmessagehtml   = $html;
-        $message->smallmessage      = substr(strip_tags($text), 0, 250);
-
-        try {
-            message_send($message);
-            return true;
-        } catch (\Throwable $e) {
-            return false;
-        }
+        return self::dispatch_notification($recipient, $payload);
     }
 
     /**
@@ -150,45 +110,35 @@ class feedback_notification_service {
             return false;
         }
 
-        $statuslabels = [
-            'in_review' => 'En revisión',
-            'resolved'  => 'Resuelto',
-            'rejected'  => 'Desestimado',
-        ];
-        $statuslabel = $statuslabels[$newstatus] ?? ucfirst($newstatus);
+        $payload = feedback_notification_formatter::format_resolution_notification(
+            $feedbackid,
+            $newstatus,
+            $admincomment,
+            $resolver
+        );
 
-        $subject = "[Consola de Gestión] Actualización de tu reporte #{$feedbackid} ({$statuslabel})";
+        return self::dispatch_notification($submitter, $payload);
+    }
 
-        $text = "Tu reporte #{$feedbackid} ha sido actualizado a: {$statuslabel}\n\n";
-        if (!empty($admincomment)) {
-            $text .= "Respuesta del equipo de soporte:\n{$admincomment}\n\n";
-        }
-        $text .= "Atendido por: " . fullname($resolver) . "\n";
-
-        $html = "<div style=\"font-family: sans-serif; font-size: 14px; line-height: 1.5;\">";
-        $html .= "<h3 style=\"color: #0f172a;\">Tu reporte #{$feedbackid} ha sido actualizado</h3>";
-        $badge = "<span style=\"background: #dbeafe; color: #1e40af; padding: 2px 8px; border-radius: 4px; font-weight: bold;\">" .
-                 "{$statuslabel}</span>";
-        $html .= "<p><strong>Nuevo estado:</strong> {$badge}</p>";
-        if (!empty($admincomment)) {
-            $html .= "<div style=\"background: #f1f5f9; border-left: 4px solid #10b981; padding: 12px; margin: 12px 0;\">";
-            $html .= "<strong>Respuesta de soporte:</strong><br>" . nl2br(s($admincomment));
-            $html .= "</div>";
-        }
-        $html .= "<p style=\"color: #64748b; font-size: 12px;\">Atendido por: " . s(fullname($resolver)) . "</p>";
-        $html .= "</div>";
-
+    /**
+     * Builds and dispatches a Moodle instant message notification.
+     *
+     * @param \stdClass $recipient Recipient user record.
+     * @param array $payload Formatted notification payload (subject, text, html, smallmessage).
+     * @return bool True if message dispatched.
+     */
+    private static function dispatch_notification(\stdClass $recipient, array $payload): bool {
         $message = new message();
         $message->component         = 'moodle';
         $message->name              = 'instantmessage';
         $message->userfrom          = \core_user::get_noreply_user();
-        $message->userto            = $submitter;
+        $message->userto            = $recipient;
         $message->notification      = 1;
-        $message->subject           = $subject;
-        $message->fullmessage       = $text;
+        $message->subject           = $payload['subject'];
+        $message->fullmessage       = $payload['text'];
         $message->fullmessageformat = FORMAT_HTML;
-        $message->fullmessagehtml   = $html;
-        $message->smallmessage      = substr(strip_tags($text), 0, 250);
+        $message->fullmessagehtml   = $payload['html'];
+        $message->smallmessage      = $payload['smallmessage'];
 
         try {
             message_send($message);

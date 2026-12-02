@@ -528,7 +528,7 @@ class user_repository {
         ";
 
         $sqlcount = "SELECT COUNT(u.id) FROM {user} u WHERE $where";
-        $totalcount = (int)$DB->count_records_sql($sqlcount, $sqlparams);
+        $totalcount = self::execute_count_sql($sqlcount, $sqlparams);
 
         $page = 0;
         if (isset($params['page'])) {
@@ -545,6 +545,18 @@ class user_repository {
     }
 
     /**
+     * Execute a parameterized count SQL query.
+     *
+     * @param string $sqlcount SQL query.
+     * @param array $sqlparams Query parameters.
+     * @return int Record count.
+     */
+    private static function execute_count_sql(string $sqlcount, array $sqlparams): int {
+        global $DB;
+        return (int)$DB->count_records_sql($sqlcount, $sqlparams);
+    }
+
+    /**
      * Count users matching query.
      *
      * @param string $sqlcount SQL query.
@@ -552,8 +564,7 @@ class user_repository {
      * @return int Count of users.
      */
     public static function count_users(string $sqlcount, array $sqlparams): int {
-        global $DB;
-        return (int)$DB->count_records_sql($sqlcount, $sqlparams);
+        return self::execute_count_sql($sqlcount, $sqlparams);
     }
 
     /**

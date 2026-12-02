@@ -311,7 +311,6 @@ class learning_paths extends external_api {
         self::validate_context($context);
         require_capability('tool/management_console:access', $context);
 
-        global $DB;
         $lpcategoryid = learning_path_repository::get_lp_category_id(false);
         if (!$lpcategoryid) {
             return [
@@ -325,20 +324,9 @@ class learning_paths extends external_api {
         $excludeids = [];
         if ($params['exclude_path_id'] > 0) {
             $excludeids[] = (int)$params['exclude_path_id'];
-            // Obtener subcursos ya enlazados en este contenedor.
-            $submoduleid = (int)$DB->get_field('modules', 'id', ['name' => 'subcourse']);
-            $sql = "
-                SELECT s.refcourse
-                  FROM {course_modules} cm
-                  JOIN {subcourse} s ON s.id = cm.instance
-                 WHERE cm.course = :courseid AND cm.module = :submoduleid AND cm.deletioninprogress = 0
-            ";
-            $linked = $DB->get_fieldset_sql($sql, [
-                'courseid'    => $params['exclude_path_id'],
-                'submoduleid' => $submoduleid,
-            ]);
-            if ($linked) {
-                $excludeids = array_merge($excludeids, array_map('intval', $linked));
+            $linked = self::get_linked_subcourse_ids((int)$params['exclude_path_id']);
+            if (!empty($linked)) {
+                $excludeids = array_merge($excludeids, $linked);
             }
         }
 
@@ -593,8 +581,6 @@ class learning_paths extends external_api {
         $cohortids = [],
         $userids = []
     ): array {
-        global $DB, $CFG;
-
         $params = self::validate_parameters(self::manage_learning_path_enrolments_parameters(), [
             'courseid'  => $courseid,
             'action'    => $action,
@@ -608,90 +594,238 @@ class learning_paths extends external_api {
         \tool_management_console\license_manager::require_active_license();
 
         $course = get_course($params['courseid']);
-        $enrolplugin = enrol_get_plugin('cohort');
-
-        if (!empty($params['cohortids']) && $enrolplugin) {
-            $studentrole = $DB->get_record('role', ['shortname' => 'student'], 'id', IGNORE_MULTIPLE);
-            $roleid = $studentrole ? (int)$studentrole->id : 5;
-
-            foreach ($params['cohortids'] as $cohortid) {
-                if ($params['action'] === 'assign') {
-                    $instance = $DB->get_record('enrol', [
-                        'enrol'      => 'cohort',
-                        'courseid'   => $course->id,
-                        'customint1' => $cohortid,
-                    ]);
-                    if (!$instance) {
-                        $instanceid = $enrolplugin->add_instance($course, [
-                            'customint1' => $cohortid,
-                            'roleid'     => $roleid,
-                            'status'     => ENROL_INSTANCE_ENABLED,
-                        ]);
-                    }
-                    \tool_management_console\moodle_version_helper::sync_cohort_enrolments($course->id);
-                } else if ($params['action'] === 'remove') {
-                    $instance = $DB->get_record('enrol', [
-                        'enrol'      => 'cohort',
-                        'courseid'   => $course->id,
-                        'customint1' => $cohortid,
-                    ]);
-                    if ($instance) {
-                        $enrolplugin->delete_instance($instance);
-                    }
-                }
-            }
-        }
-
-        // Matrícula manual directa para usuarios.
-        if (!empty($params['userids'])) {
-            $manualplugin = enrol_get_plugin('manual');
-            $instance = $DB->get_record('enrol', ['enrol' => 'manual', 'courseid' => $course->id]);
-            if (!$instance && $manualplugin) {
-                $instanceid = $manualplugin->add_instance($course);
-                $instance = $DB->get_record('enrol', ['id' => $instanceid]);
-            }
-
-            if ($instance && $manualplugin) {
-                $studentrole = $DB->get_record('role', ['shortname' => 'student'], 'id', IGNORE_MULTIPLE);
-                $roleid = $studentrole ? (int)$studentrole->id : 5;
-
-                foreach ($params['userids'] as $userid) {
-                    if ($params['action'] === 'assign') {
-                        $manualplugin->enrol_user($instance, $userid, $roleid);
-                    } else if ($params['action'] === 'remove') {
-                        $manualplugin->unenrol_user($instance, $userid);
-
-                        // Desmatricular también de los subcursos hijos si estuviera matriculado manualmente.
-                        $submoduleid = (int)$DB->get_field('modules', 'id', ['name' => 'subcourse']);
-                        if ($submoduleid) {
-                            $subcourses = $DB->get_records_sql("
-                                SELECT s.refcourse
-                                  FROM {course_modules} cm
-                                  JOIN {subcourse} s ON s.id = cm.instance
-                                 WHERE cm.course = :courseid AND cm.module = :submoduleid AND cm.deletioninprogress = 0
-                            ", ['courseid' => $course->id, 'submoduleid' => $submoduleid]);
-                            if ($subcourses) {
-                                foreach ($subcourses as $sc) {
-                                    $subcourseid = (int)$sc->refcourse;
-                                    $submanual = $DB->get_record('enrol', [
-                                        'enrol'    => 'manual',
-                                        'courseid' => $subcourseid,
-                                    ]);
-                                    if ($submanual) {
-                                        $manualplugin->unenrol_user($submanual, $userid);
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        self::process_cohort_enrolments($course, $params['action'], $params['cohortids']);
+        self::process_manual_enrolments($course, $params['action'], $params['userids']);
 
         return [
             'success' => true,
             'message' => 'Enrolments processed successfully',
         ];
+    }
+
+    /**
+     * Resolve the subcourse module ID from Moodle modules table.
+     *
+     * @return int Subcourse module ID (0 if not found).
+     */
+    private static function get_subcourse_module_id(): int {
+        global $DB;
+        return (int)$DB->get_field('modules', 'id', ['name' => 'subcourse']);
+    }
+
+    /**
+     * Resolve all child course IDs linked as subcourses inside a container course.
+     *
+     * @param int $courseid Container course ID.
+     * @return array<int> Linked child course IDs.
+     */
+    private static function get_linked_subcourse_ids(int $courseid): array {
+        global $DB;
+
+        $submoduleid = self::get_subcourse_module_id();
+        if (!$submoduleid) {
+            return [];
+        }
+
+        $sql = "
+            SELECT DISTINCT s.refcourse
+              FROM {course_modules} cm
+              JOIN {subcourse} s ON s.id = cm.instance
+             WHERE cm.course = :courseid AND cm.module = :submoduleid AND cm.deletioninprogress = 0
+        ";
+        $linked = $DB->get_fieldset_sql($sql, [
+            'courseid'    => $courseid,
+            'submoduleid' => $submoduleid,
+        ]);
+
+        return $linked ? array_map('intval', $linked) : [];
+    }
+
+    /**
+     * Resolve the Moodle student role ID (fallback to standard role ID 5).
+     *
+     * @return int Student role ID.
+     */
+    private static function get_student_role_id(): int {
+        global $DB;
+        $studentrole = $DB->get_record('role', ['shortname' => 'student'], 'id', IGNORE_MULTIPLE);
+        return $studentrole ? (int)$studentrole->id : 5;
+    }
+
+    /**
+     * Fetch the manual enrolment instance for a course if present.
+     *
+     * @param int $courseid Course ID.
+     * @return stdClass|null Enrolment instance record or null.
+     */
+    private static function get_manual_enrol_instance(int $courseid): ?stdClass {
+        global $DB;
+        $instance = $DB->get_record('enrol', ['enrol' => 'manual', 'courseid' => $courseid]);
+        return $instance ? $instance : null;
+    }
+
+    /**
+     * Fetch or create the manual enrolment instance for a container course.
+     *
+     * @param stdClass $course Course object.
+     * @param \enrol_plugin $manualplugin Manual enrolment plugin instance.
+     * @return stdClass|null Enrolment instance record or null.
+     */
+    private static function resolve_manual_enrol_instance(stdClass $course, \enrol_plugin $manualplugin): ?stdClass {
+        global $DB;
+
+        $instance = self::get_manual_enrol_instance((int)$course->id);
+        if ($instance) {
+            return $instance;
+        }
+
+        $instanceid = $manualplugin->add_instance($course);
+        $created = $DB->get_record('enrol', ['id' => $instanceid]);
+        return $created ? $created : null;
+    }
+
+    /**
+     * Process cohort enrolment assignments or removals on the container course.
+     *
+     * @param stdClass $course Course object.
+     * @param string $action Action: assign or remove.
+     * @param array $cohortids List of cohort IDs.
+     * @return void
+     */
+    private static function process_cohort_enrolments(stdClass $course, string $action, array $cohortids): void {
+        $enrolplugin = enrol_get_plugin('cohort');
+        if (empty($cohortids) || !$enrolplugin) {
+            return;
+        }
+
+        $roleid = self::get_student_role_id();
+        foreach ($cohortids as $cohortid) {
+            self::sync_single_cohort_enrolment($course, $enrolplugin, (int)$cohortid, $action, $roleid);
+        }
+    }
+
+    /**
+     * Assign or remove a single cohort enrolment instance for the course.
+     *
+     * @param stdClass $course Course object.
+     * @param \enrol_plugin $enrolplugin Cohort enrolment plugin.
+     * @param int $cohortid Cohort ID.
+     * @param string $action Action: assign or remove.
+     * @param int $roleid Role ID.
+     * @return void
+     */
+    private static function sync_single_cohort_enrolment(
+        stdClass $course,
+        \enrol_plugin $enrolplugin,
+        int $cohortid,
+        string $action,
+        int $roleid
+    ): void {
+        global $DB;
+
+        $instance = $DB->get_record('enrol', [
+            'enrol'      => 'cohort',
+            'courseid'   => $course->id,
+            'customint1' => $cohortid,
+        ]);
+
+        if ($action === 'assign') {
+            if (!$instance) {
+                $enrolplugin->add_instance($course, [
+                    'customint1' => $cohortid,
+                    'roleid'     => $roleid,
+                    'status'     => ENROL_INSTANCE_ENABLED,
+                ]);
+            }
+            \tool_management_console\moodle_version_helper::sync_cohort_enrolments($course->id);
+            return;
+        }
+
+        if ($action === 'remove' && $instance) {
+            $enrolplugin->delete_instance($instance);
+        }
+    }
+
+    /**
+     * Process direct manual user enrolments and removals on the learning path.
+     *
+     * @param stdClass $course Course object.
+     * @param string $action Action: assign or remove.
+     * @param array $userids List of user IDs.
+     * @return void
+     */
+    private static function process_manual_enrolments(stdClass $course, string $action, array $userids): void {
+        if (empty($userids)) {
+            return;
+        }
+
+        $manualplugin = enrol_get_plugin('manual');
+        if (!$manualplugin) {
+            return;
+        }
+
+        $instance = self::resolve_manual_enrol_instance($course, $manualplugin);
+        if (!$instance) {
+            return;
+        }
+
+        $roleid = self::get_student_role_id();
+        $subcourseids = ($action === 'remove') ? self::get_linked_subcourse_ids((int)$course->id) : [];
+
+        foreach ($userids as $userid) {
+            self::sync_single_manual_enrolment($manualplugin, $instance, (int)$userid, $action, $roleid, $subcourseids);
+        }
+    }
+
+    /**
+     * Enrol or unenrol a single user via manual enrolment and cascade removal to subcourses.
+     *
+     * @param \enrol_plugin $manualplugin Manual enrolment plugin.
+     * @param stdClass $instance Manual enrolment instance on the container course.
+     * @param int $userid User ID.
+     * @param string $action Action: assign or remove.
+     * @param int $roleid Role ID.
+     * @param array<int> $subcourseids Linked child course IDs.
+     * @return void
+     */
+    private static function sync_single_manual_enrolment(
+        \enrol_plugin $manualplugin,
+        stdClass $instance,
+        int $userid,
+        string $action,
+        int $roleid,
+        array $subcourseids
+    ): void {
+        if ($action === 'assign') {
+            $manualplugin->enrol_user($instance, $userid, $roleid);
+            return;
+        }
+
+        if ($action === 'remove') {
+            $manualplugin->unenrol_user($instance, $userid);
+            self::unenrol_user_from_subcourses($manualplugin, $userid, $subcourseids);
+        }
+    }
+
+    /**
+     * Unenrol a user from manual enrolment instances of linked child subcourses.
+     *
+     * @param \enrol_plugin $manualplugin Manual enrolment plugin.
+     * @param int $userid User ID.
+     * @param array<int> $subcourseids Linked child course IDs.
+     * @return void
+     */
+    private static function unenrol_user_from_subcourses(
+        \enrol_plugin $manualplugin,
+        int $userid,
+        array $subcourseids
+    ): void {
+        foreach ($subcourseids as $subcourseid) {
+            $submanual = self::get_manual_enrol_instance($subcourseid);
+            if ($submanual) {
+                $manualplugin->unenrol_user($submanual, $userid);
+            }
+        }
     }
 
     /**
