@@ -25,13 +25,15 @@
 
 namespace tool_management_console;
 
+use PHPUnit\Framework\Attributes\CoversClass;
+
 /**
  * Test case for license_manager cryptographic verification and external API.
  *
  * @package    tool_management_console
- * @covers     \tool_management_console\license_manager
- * @covers     \tool_management_console\external\license
  */
+#[CoversClass(\tool_management_console\license_manager::class)]
+#[CoversClass(\tool_management_console\external\license::class)]
 class license_manager_test extends \advanced_testcase {
     protected function setUp(): void {
         parent::setUp();

@@ -26,6 +26,7 @@
 namespace tool_management_console;
 
 use advanced_testcase;
+use PHPUnit\Framework\Attributes\CoversClass;
 use tool_management_console\repository\feedback_repository;
 use tool_management_console\application\feedback\submit_feedback_usecase;
 use tool_management_console\application\feedback\update_feedback_status_usecase;
@@ -38,11 +39,11 @@ use tool_management_console\application\feedback\feedback_notification_service;
  * @category   test
  * @copyright  2026 Hector Teran
  * @license    https://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \tool_management_console\repository\feedback_repository
- * @covers     \tool_management_console\application\feedback\submit_feedback_usecase
- * @covers     \tool_management_console\application\feedback\update_feedback_status_usecase
- * @covers     \tool_management_console\application\feedback\feedback_notification_service
  */
+#[CoversClass(\tool_management_console\repository\feedback_repository::class)]
+#[CoversClass(\tool_management_console\application\feedback\submit_feedback_usecase::class)]
+#[CoversClass(\tool_management_console\application\feedback\update_feedback_status_usecase::class)]
+#[CoversClass(\tool_management_console\application\feedback\feedback_notification_service::class)]
 class feedback_test extends advanced_testcase {
     public function setUp(): void {
         $this->resetAfterTest();

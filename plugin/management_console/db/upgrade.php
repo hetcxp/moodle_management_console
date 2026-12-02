@@ -22,12 +22,8 @@
  * @license    https://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 
-/**
- * Execute tool_management_console upgrade from the given old version.
- *
- * @param int $oldversion
- * @return bool
- */
+defined('MOODLE_INTERNAL') || die(); // phpcs:ignore moodle.Files.MoodleInternal.MoodleInternalNotNeeded
+
 /**
  * Repairs cohort enrol instances created without a student role.
  *
@@ -102,7 +98,7 @@ function tool_management_console_upgrade_service_file_flags($DB): void {
  * @param int $oldversion
  * @return bool
  */
-function xmldb_tool_management_console_upgrade($oldversion) {
+function xmldb_tool_management_console_upgrade(int $oldversion): bool {
     global $DB, $CFG;
 
     if ($oldversion < 2026090701) {

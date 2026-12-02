@@ -86,16 +86,23 @@ class learning_path_repository {
      * @param string $search Término de búsqueda.
      * @param array $sqlparams Array de parámetros SQL por referencia.
      * @param string $prefix Prefijo único de parámetro para evitar colisiones.
+     * @param string $alias Prefijo de tabla opcional (ej. 'c.' o '').
      * @return string Cláusula SQL condicional.
      */
-    public static function build_course_search_conditions(string $search, array &$sqlparams, string $prefix = 'search'): string {
+    public static function build_course_search_conditions(
+        string $search,
+        array &$sqlparams,
+        string $prefix = 'search',
+        string $alias = 'c.'
+    ): string {
         global $DB;
         $paramfull = $prefix . '_fn';
         $paramshort = $prefix . '_sn';
-        $sqlparams[$paramfull] = '%' . $search . '%';
-        $sqlparams[$paramshort] = '%' . $search . '%';
-        return "(" . $DB->sql_like('c.fullname', ':' . $paramfull, false, false) .
-               " OR " . $DB->sql_like('c.shortname', ':' . $paramshort, false, false) . ")";
+        $escapedsearch = $DB->sql_like_escape($search);
+        $sqlparams[$paramfull] = '%' . $escapedsearch . '%';
+        $sqlparams[$paramshort] = '%' . $escapedsearch . '%';
+        return "(" . $DB->sql_like($alias . 'fullname', ':' . $paramfull, false, false) .
+               " OR " . $DB->sql_like($alias . 'shortname', ':' . $paramshort, false, false) . ")";
     }
 
     /**
@@ -151,10 +158,7 @@ class learning_path_repository {
         $where = "category = :lpcat AND id <> 1";
         $sqlparams = ['lpcat' => $lpcategoryid];
         if (!empty($search)) {
-            $where .= " AND (" . $DB->sql_like('fullname', ':search1', false, false) .
-                      " OR " . $DB->sql_like('shortname', ':search2', false, false) . ")";
-            $sqlparams['search1'] = '%' . $search . '%';
-            $sqlparams['search2'] = '%' . $search . '%';
+            $where .= " AND " . self::build_course_search_conditions($search, $sqlparams, 'search', '');
         }
         return (int)$DB->count_records_select('course', $where, $sqlparams);
     }

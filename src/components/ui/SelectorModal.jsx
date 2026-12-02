@@ -6,6 +6,7 @@ import { Loader2, Search, ChevronLeft, ChevronRight, Inbox } from 'lucide-react'
 import { AdminerApi } from '../../services/adminer-api';
 import { Checkbox } from './Checkbox';
 import { useToast } from './Toast';
+import { scheduleTimeout } from '../../utils/timerPolicy';
 
 export const SelectorModal = ({
   open,
@@ -50,13 +51,11 @@ export const SelectorModal = ({
   }, [entityType, page, perPage, search, extraFilters, addToast]);
 
   useEffect(() => {
-    // Basic debounce
-    const timeout = setTimeout(() => {
-      if (open) {
-        fetchData();
-      }
+    if (!open) return undefined;
+    const cancel = scheduleTimeout(() => {
+      fetchData();
     }, 300);
-    return () => clearTimeout(timeout);
+    return cancel;
   }, [open, search, page, fetchData]);
 
   useEffect(() => {

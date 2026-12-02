@@ -2,6 +2,8 @@ import { MoodleApi } from '../moodle-api.js';
 import { AuthService } from '../auth.js';
 import { API_CONFIG } from '../../config/api.js';
 
+const DEFAULT_MBZ_UPLOAD_TIMEOUT_MS = 300000;
+
 export const CoursesApi = {
   // 3. Courses
   async getCourses({ page = 0, perpage = 20, sort = 'timecreated', dir = 'DESC', search = '', category = 0, visibility = -1, filters = {} } = {}) {
@@ -98,11 +100,19 @@ export const CoursesApi = {
     return await MoodleApi.call('tool_management_console_list_server_backups');
   },
 
-  async uploadMbzFile(file, onProgress) {
+  async uploadMbzFile(file, onProgress, timeoutMs = DEFAULT_MBZ_UPLOAD_TIMEOUT_MS) {
     const token = AuthService.getToken();
     if (!token) {
       throw new Error('No authentication token available for upload.');
     }
+
+    const candidateTimeout =
+      timeoutMs !== null && typeof timeoutMs === 'object' ? timeoutMs.timeoutMs : timeoutMs;
+    const numericTimeout = Number(candidateTimeout);
+    const resolvedTimeoutMs =
+      Number.isFinite(numericTimeout) && numericTimeout > 0
+        ? numericTimeout
+        : DEFAULT_MBZ_UPLOAD_TIMEOUT_MS;
 
     const baseUrl = API_CONFIG.baseUrl || '';
     const uploadUrl = `${baseUrl}/admin/tool/management_console/upload_mbz.php`;
@@ -110,6 +120,7 @@ export const CoursesApi = {
     return new Promise((resolve, reject) => {
       const xhr = new XMLHttpRequest();
       xhr.open('POST', uploadUrl);
+      xhr.timeout = resolvedTimeoutMs;
       xhr.setRequestHeader('Authorization', `Bearer ${token}`);
 
       if (xhr.upload && typeof onProgress === 'function') {
@@ -142,6 +153,12 @@ export const CoursesApi = {
 
       xhr.onabort = () => {
         reject(new Error('MBZ file upload was cancelled.'));
+      };
+
+      xhr.ontimeout = () => {
+        const timeoutError = new Error(`MBZ file upload timed out after ${resolvedTimeoutMs} ms.`);
+        timeoutError.name = 'TimeoutError';
+        reject(timeoutError);
       };
 
       const formData = new FormData();

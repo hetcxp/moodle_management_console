@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   MessageSquare,
@@ -38,6 +38,21 @@ export const FeedbackReportsView = () => {
   const [imageLoading, setImageLoading] = useState(true);
   const [imageError, setImageError] = useState(false);
   const [fallbackTried, setFallbackTried] = useState(false);
+
+  useEffect(() => {
+    if (!screenshotModal && !selectedTicket) return undefined;
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        if (screenshotModal) {
+          setScreenshotModal(null);
+        } else if (selectedTicket) {
+          setSelectedTicket(null);
+        }
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [screenshotModal, selectedTicket]);
 
   const resolveScreenshotUrl = (rawUrl, userToken) => {
     if (!rawUrl) return '';
@@ -438,6 +453,11 @@ export const FeedbackReportsView = () => {
               </div>
 
               <div className="flex justify-end gap-2 pt-2">
+                <span id="feedback-resolve-status-desc" role="status" aria-live="polite" className="sr-only">
+                  {updateStatusMutation.isPending
+                    ? 'Guardando actualización del ticket y enviando notificación al usuario.'
+                    : ''}
+                </span>
                 <button
                   type="button"
                   onClick={() => setSelectedTicket(null)}
@@ -448,7 +468,8 @@ export const FeedbackReportsView = () => {
                 <button
                   type="submit"
                   disabled={updateStatusMutation.isPending}
-                  className="rounded-xl bg-primary px-5 py-2 text-xs font-bold text-primary-foreground hover:bg-primary/90 flex items-center gap-1.5"
+                  aria-describedby={updateStatusMutation.isPending ? 'feedback-resolve-status-desc' : undefined}
+                  className="rounded-xl bg-primary px-5 py-2 text-xs font-bold text-primary-foreground hover:bg-primary/90 disabled:opacity-50 flex items-center gap-1.5"
                 >
                   {updateStatusMutation.isPending ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
@@ -465,17 +486,21 @@ export const FeedbackReportsView = () => {
 
       {/* Screenshot Zoom Modal */}
       {screenshotModal && (
-        <div
-          role="dialog"
+        <dialog
+          open
           aria-modal="true"
           aria-label={`Captura de pantalla ticket #${screenshotModal.ticketId}`}
-          className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-background/80 backdrop-blur-md transition-opacity"
-          onClick={() => setScreenshotModal(null)}
+          className="fixed inset-0 z-60 m-0 flex h-screen w-screen max-h-none max-w-none items-center justify-center border-0 bg-background/80 p-4 backdrop-blur-md transition-opacity"
         >
-          <div
-            className="relative flex flex-col w-full max-w-4xl max-h-[90vh] rounded-2xl border border-border bg-card shadow-2xl overflow-hidden"
-            onClick={(e) => e.stopPropagation()}
-          >
+          <button
+            type="button"
+            tabIndex={-1}
+            aria-hidden="true"
+            aria-label="Cerrar captura"
+            onClick={() => setScreenshotModal(null)}
+            className="fixed inset-0 h-full w-full cursor-default border-0 bg-transparent"
+          />
+          <div className="relative z-10 flex flex-col w-full max-w-4xl max-h-[90vh] rounded-2xl border border-border bg-card text-card-foreground shadow-2xl overflow-hidden">
             {/* Header */}
             <div className="flex items-center justify-between px-5 py-3 border-b border-border bg-muted/30">
               <div className="flex items-center gap-2">
@@ -560,7 +585,7 @@ export const FeedbackReportsView = () => {
               </button>
             </div>
           </div>
-        </div>
+        </dialog>
       )}
     </div>
   );

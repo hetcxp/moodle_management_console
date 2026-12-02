@@ -44,8 +44,17 @@ export const DataTable = memo(({
         setOpenFilterKey(null);
       }
     };
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        setOpenFilterKey(null);
+      }
+    };
     document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
   }, []);
 
   const handleApplyFilter = (key, value) => {
@@ -195,7 +204,11 @@ export const DataTable = memo(({
                         isSortable && 'hover:bg-muted/70 hover:text-foreground cursor-pointer',
                         col.className
                       )}
-                      onClick={() => isSortable && handleSort(col.sortKey)}
+                      onClick={(e) => {
+                        if (isSortable && (!filterRef.current || !filterRef.current.contains(e.target))) {
+                          handleSort(col.sortKey);
+                        }
+                      }}
                     >
                       <div className="flex items-center justify-between gap-1.5">
                         {hasSortOptions ? (
@@ -259,7 +272,10 @@ export const DataTable = memo(({
                         {isFilterable && (
                           <div className="relative" ref={openFilterKey === filterKey ? filterRef : null}>
                             <button
+                              type="button"
                               aria-label={`Filtrar por ${col.header}`}
+                              aria-expanded={openFilterKey === filterKey}
+                              aria-haspopup="dialog"
                               onClick={(e) => {
                                 e.stopPropagation();
                                 setOpenFilterKey(openFilterKey === filterKey ? null : filterKey);
@@ -269,14 +285,15 @@ export const DataTable = memo(({
                                 hasActiveFilter ? "bg-primary/20 text-primary" : "text-muted-foreground hover:bg-muted-foreground/20 hover:text-foreground"
                               )}
                             >
-                              <Filter className="h-3.5 w-3.5" />
+                              <Filter className="h-3.5 w-3.5" aria-hidden="true" />
                             </button>
                             
                             {/* Filter Popover */}
                             {openFilterKey === filterKey && (
-                              <div 
-                                className="absolute z-30 mt-2 p-3 bg-card border border-border rounded-xl shadow-xl top-full right-0 w-56 normal-case tracking-normal font-normal"
-                                onClick={(e) => e.stopPropagation()}
+                              <dialog
+                                open
+                                aria-label={`Filtrar ${col.header}`}
+                                className="absolute z-30 mt-2 m-0 left-auto right-0 top-full p-3 bg-card text-card-foreground border border-border rounded-xl shadow-xl w-56 normal-case tracking-normal font-normal"
                               >
                                 <div className="flex items-center justify-between mb-2">
                                   <span className="text-xs font-semibold text-foreground">Filtrar {col.header}</span>
@@ -294,6 +311,7 @@ export const DataTable = memo(({
                                 </div>
                                 {col.filterType === 'select' ? (
                                   <select
+                                    aria-label={`Filtrar ${col.header}`}
                                     className="w-full text-sm rounded-md border border-input bg-background px-3 py-2 text-foreground focus:outline-none focus:ring-2 focus:ring-primary/50"
                                     value={localFilters[filterKey] || ''}
                                     onChange={(e) => handleApplyFilter(filterKey, e.target.value)}
@@ -306,6 +324,7 @@ export const DataTable = memo(({
                                 ) : (
                                   <div className="flex gap-2">
                                     <Input 
+                                      aria-label={`Filtrar ${col.header}`}
                                       placeholder="Buscar..." 
                                       defaultValue={localFilters[filterKey] || ''}
                                       onKeyDown={(e) => {
@@ -318,7 +337,7 @@ export const DataTable = memo(({
                                     />
                                   </div>
                                 )}
-                              </div>
+                              </dialog>
                             )}
                           </div>
                         )}

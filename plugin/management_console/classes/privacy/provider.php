@@ -52,6 +52,7 @@ class provider implements
      * @param collection $collection The initialised collection to add items to.
      * @return collection A listing of user data stored through this plugin.
      */
+    #[\Override]
     public static function get_metadata(collection $collection): collection {
         $collection->link_subsystem('core_files', 'privacy:metadata:core_files');
 
@@ -82,6 +83,7 @@ class provider implements
      * @param int $userid The user to search.
      * @return contextlist The contextlist containing the list of contexts.
      */
+    #[\Override]
     public static function get_contexts_for_userid(int $userid): contextlist {
         $contextlist = new contextlist();
 
@@ -98,6 +100,7 @@ class provider implements
      * @param userlist $userlist The userlist to add users to.
      * @return void
      */
+    #[\Override]
     public static function get_users_in_context(userlist $userlist): void {
         $context = $userlist->get_context();
         if ($context->contextlevel != CONTEXT_SYSTEM) {
@@ -116,6 +119,7 @@ class provider implements
      * @param approved_contextlist $contextlist The approved contexts to export information for.
      * @return void
      */
+    #[\Override]
     public static function export_user_data(approved_contextlist $contextlist): void {
         $sysctx = system::instance();
         if (!in_array($sysctx->id, $contextlist->get_contextids())) {
@@ -170,6 +174,7 @@ class provider implements
      * @param context $context The specific context to delete data for.
      * @return void
      */
+    #[\Override]
     public static function delete_data_for_all_users_in_context(context $context): void {
         if ($context->contextlevel != CONTEXT_SYSTEM) {
             return;
@@ -200,6 +205,7 @@ class provider implements
      * @param approved_contextlist $contextlist The approved contexts and user information to delete information for.
      * @return void
      */
+    #[\Override]
     public static function delete_data_for_user(approved_contextlist $contextlist): void {
         $sysctx = system::instance();
         if (!in_array($sysctx->id, $contextlist->get_contextids())) {
@@ -216,6 +222,7 @@ class provider implements
      * @param approved_userlist $userlist The approved context and user information to delete information for.
      * @return void
      */
+    #[\Override]
     public static function delete_data_for_users(approved_userlist $userlist): void {
         if ($userlist->get_context()->contextlevel != CONTEXT_SYSTEM) {
             return;

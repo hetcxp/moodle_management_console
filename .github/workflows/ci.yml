@@ -27,6 +27,62 @@ jobs:
       - name: Lint
         run: npm run lint
 
+      - name: Verify UX/A11y Static Contract
+        run: |
+          python3 - <<'PY'
+          import pathlib
+          import re
+          import sys
+
+          def iter_jsx_opening_tags(text: str):
+              for match in re.finditer(r"<(div|button)\b", text):
+                  tag = match.group(1)
+                  start = match.start()
+                  i = match.end()
+                  brace = 0
+                  quote = None
+                  while i < len(text):
+                      ch = text[i]
+                      if quote:
+                          if ch == "\\" and i + 1 < len(text):
+                              i += 2
+                              continue
+                          if ch == quote:
+                              quote = None
+                      else:
+                          if ch in ('"', "'", "`"):
+                              quote = ch
+                          elif ch == "{":
+                              brace += 1
+                          elif ch == "}" and brace > 0:
+                              brace -= 1
+                          elif ch == ">" and brace == 0:
+                              yield tag, text[:start].count("\n") + 1, text[start:i + 1]
+                              break
+                      i += 1
+
+          violations = []
+          files = sorted(
+              p for p in pathlib.Path("src").rglob("*")
+              if p.suffix in (".jsx", ".tsx") and "__tests__" not in p.parts
+          )
+          for path in files:
+              content = path.read_text(encoding="utf-8", errors="ignore")
+              for tag, line, attrs in iter_jsx_opening_tags(content):
+                  if tag == "div" and re.search(r"\bonClick\b", attrs):
+                      violations.append(f"{path}:{line} [A11Y-FAIL] <div onClick> sin boton nativo")
+                  if tag == "button" and re.search(r"\bdisabled\b", attrs) and "aria-describedby" not in attrs:
+                      violations.append(f"{path}:{line} [ANDRAGOGY-FRICTION] <button disabled> sin aria-describedby")
+
+          if violations:
+              print("UX/A11y static contract FAILED:", file=sys.stderr)
+              for item in violations:
+                  print(f"  - {item}", file=sys.stderr)
+              sys.exit(1)
+
+          print(f"UX/A11y static contract PASS ({len(files)} files checked)")
+          PY
+
       - name: Run Vitest Suite with Coverage Gates
         run: npm run test:coverage
 

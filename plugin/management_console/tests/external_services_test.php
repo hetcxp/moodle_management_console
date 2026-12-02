@@ -26,6 +26,7 @@
 namespace tool_management_console;
 
 use advanced_testcase;
+use PHPUnit\Framework\Attributes\CoversClass;
 
 /**
  * Unit tests for tool_management_console web services.
@@ -34,8 +35,8 @@ use advanced_testcase;
  * @category   test
  * @copyright  2026 Hector Teran
  * @license    https://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \tool_management_console\external\dashboard
  */
+#[CoversClass(\tool_management_console\external\dashboard::class)]
 class external_services_test extends advanced_testcase {
     public function test_get_dashboard(): void {
         $this->resetAfterTest(true);
@@ -431,20 +432,59 @@ class external_services_test extends advanced_testcase {
     }
 
     /**
-     * Test architectural compliance: user_cohort_action_usecase delegates user and cohort data to repository.
+     * Test behavioral delegation of user_cohort_action_usecase through user_repository.
      */
     public function test_user_cohort_action_usecase_audited_for_ccp_ssot(): void {
-        $reflector = new \ReflectionClass(
-            \tool_management_console\application\users\user_cohort_action_usecase::class
+        $this->resetAfterTest(true);
+        $this->setAdminUser();
+
+        $execmethod = new \ReflectionMethod(
+            \tool_management_console\application\users\user_cohort_action_usecase::class,
+            'execute'
         );
-        $filepath = $reflector->getFileName();
-        $this->assertFileExists($filepath);
-        $contents = file_get_contents($filepath);
-        $this->assertNotFalse($contents);
-        $this->assertStringNotContainsString("FROM {user}", $contents);
-        $this->assertStringNotContainsString("FROM {cohort}", $contents);
-        $this->assertStringContainsString("user_repository::get_user_strict", $contents);
-        $this->assertStringContainsString("user_repository::get_existing_cohort_ids", $contents);
+        $this->assertTrue($execmethod->isPublic());
+        $this->assertTrue($execmethod->isStatic());
+
+        $userstrictmethod = new \ReflectionMethod(
+            \tool_management_console\repository\user_repository::class,
+            'get_user_strict'
+        );
+        $this->assertTrue($userstrictmethod->isPublic());
+        $this->assertTrue($userstrictmethod->isStatic());
+
+        $cohortsidsmethod = new \ReflectionMethod(
+            \tool_management_console\repository\user_repository::class,
+            'get_existing_cohort_ids'
+        );
+        $this->assertTrue($cohortsidsmethod->isPublic());
+        $this->assertTrue($cohortsidsmethod->isStatic());
+
+        $user = $this->getDataGenerator()->create_user();
+        $cohort = $this->getDataGenerator()->create_cohort(['name' => 'CCP SSOT Cohort']);
+
+        $existingids = \tool_management_console\repository\user_repository::get_existing_cohort_ids([$cohort->id, 999999]);
+        $this->assertSame([(int)$cohort->id], $existingids);
+        $strictuser = \tool_management_console\repository\user_repository::get_user_strict($user->id);
+        $this->assertSame((int)$user->id, (int)$strictuser->id);
+
+        $addres = \tool_management_console\application\users\user_cohort_action_usecase::execute([
+            'action'    => 'add',
+            'userid'    => $user->id,
+            'cohortids' => [$cohort->id, 999999],
+        ]);
+        $this->assertIsArray($addres);
+        $this->assertSame(true, $addres['success']);
+        $this->assertSame(1, $addres['affectedcount']);
+        $this->assertTrue(cohort_is_member($cohort->id, $user->id));
+
+        $removeres = \tool_management_console\application\users\user_cohort_action_usecase::execute([
+            'action'    => 'remove',
+            'userid'    => $user->id,
+            'cohortids' => [$cohort->id],
+        ]);
+        $this->assertSame(true, $removeres['success']);
+        $this->assertSame(1, $removeres['affectedcount']);
+        $this->assertFalse(cohort_is_member($cohort->id, $user->id));
     }
 
     /**
@@ -473,6 +513,51 @@ class external_services_test extends advanced_testcase {
         $this->resetAfterTest(true);
         $count = \tool_management_console\repository\learning_path_repository::count_learning_paths();
         $this->assertIsInt($count);
+    }
+
+    /**
+     * Test that learning_path_repository search escapes SQL LIKE wildcard characters.
+     */
+    public function test_learning_path_search_escapes_sql_like_wildcards(): void {
+        global $DB;
+        $this->resetAfterTest(true);
+        $this->setAdminUser();
+
+        \tool_management_console\repository\learning_path_repository::reset_caches();
+        $lpcatid = \tool_management_console\repository\learning_path_repository::get_or_create_lp_category();
+
+        $sqlparams = [];
+        \tool_management_console\repository\learning_path_repository::build_course_search_conditions(
+            '100%_test',
+            $sqlparams,
+            'esc'
+        );
+        $expectedlike = '%' . $DB->sql_like_escape('100%_test') . '%';
+        $this->assertSame($expectedlike, $sqlparams['esc_fn']);
+        $this->assertSame($expectedlike, $sqlparams['esc_sn']);
+
+        $match = $this->getDataGenerator()->create_course([
+            'fullname'  => 'Course 100%_real',
+            'shortname' => 'LP100PCT',
+            'category'  => $lpcatid,
+        ]);
+        $this->getDataGenerator()->create_course([
+            'fullname'  => 'Course 1000Xreal',
+            'shortname' => 'LP1000X',
+            'category'  => $lpcatid,
+        ]);
+
+        $this->assertSame(
+            1,
+            \tool_management_console\repository\learning_path_repository::count_learning_paths('100%_')
+        );
+        $items = \tool_management_console\repository\learning_path_repository::get_learning_paths([
+            'search' => '100%_',
+        ]);
+        $this->assertCount(1, $items);
+        $this->assertSame((int)$match->id, (int)$items[0]->id);
+
+        \tool_management_console\repository\learning_path_repository::reset_caches();
     }
 
     /**
@@ -506,18 +591,44 @@ class external_services_test extends advanced_testcase {
     }
 
     /**
-     * Test architectural compliance: course_cohort_action_usecase delegates user access to core_user.
+     * Test behavioral contract of course_cohort_action_usecase messaging cohort members.
      */
     public function test_course_cohort_action_usecase_audited_for_ccp_ssot(): void {
-        $reflector = new \ReflectionClass(
-            \tool_management_console\application\enrollments\course_cohort_action_usecase::class
+        $this->resetAfterTest(true);
+        $this->setAdminUser();
+
+        $execmethod = new \ReflectionMethod(
+            \tool_management_console\application\enrollments\course_cohort_action_usecase::class,
+            'execute'
         );
-        $filepath = $reflector->getFileName();
-        $this->assertFileExists($filepath);
-        $contents = file_get_contents($filepath);
-        $this->assertNotFalse($contents);
-        $this->assertStringNotContainsString("get_record('user'", $contents);
-        $this->assertStringContainsString('\core_user::get_user', $contents);
+        $this->assertTrue($execmethod->isPublic());
+        $this->assertTrue($execmethod->isStatic());
+
+        $coreuserget = new \ReflectionMethod(\core_user::class, 'get_user');
+        $this->assertTrue($coreuserget->isPublic());
+        $this->assertTrue($coreuserget->isStatic());
+
+        $course = $this->getDataGenerator()->create_course(['fullname' => 'Cohort Message Course']);
+        $cohort = $this->getDataGenerator()->create_cohort(['name' => 'Cohort Message Group']);
+        $user = $this->getDataGenerator()->create_user(['firstname' => 'Cohort', 'lastname' => 'Recipient']);
+        cohort_add_member($cohort->id, $user->id);
+
+        $sink = $this->redirectMessages();
+        $res = \tool_management_console\application\enrollments\course_cohort_action_usecase::execute([
+            'action'       => 'message',
+            'courseid'     => $course->id,
+            'cohortids'    => [$cohort->id],
+            'message_text' => 'Cohort contract notice',
+        ]);
+        $messages = $sink->get_messages();
+        $sink->close();
+
+        $this->assertIsArray($res);
+        $this->assertSame(true, $res['success']);
+        $this->assertSame(1, $res['affectedcount']);
+        $this->assertCount(1, $messages);
+        $this->assertSame((int)$user->id, (int)$messages[0]->useridto);
+        $this->assertSame('Cohort contract notice', $messages[0]->fullmessage);
     }
 
     /**
@@ -671,6 +782,42 @@ class external_services_test extends advanced_testcase {
             // Document and assert that only description is modified.
             $this->assertNotEmpty($fn['description']);
         }
+    }
+
+    /**
+     * Test that every plugin web service declared in db/services.php defines capabilities and valid callables.
+     */
+    public function test_all_plugin_webservices_declare_capabilities(): void {
+        $servicesfile = __DIR__ . '/../db/services.php';
+        $functions = [];
+        $services = [];
+        require($servicesfile);
+
+        $this->assertNotEmpty($functions);
+        $this->assertArrayHasKey('Management Console Service', $services);
+
+        foreach ($functions as $funcname => $definition) {
+            $this->assertArrayHasKey(
+                'capabilities',
+                $definition,
+                "External function {$funcname} must declare 'capabilities'."
+            );
+            $this->assertIsString($definition['capabilities']);
+            $this->assertNotEmpty(trim($definition['capabilities']));
+            $this->assertTrue(
+                method_exists('\\' . ltrim($definition['classname'], '\\'), $definition['methodname']),
+                "Missing external callable for {$funcname}."
+            );
+        }
+
+        $this->assertSame(
+            'tool/management_console:access',
+            $functions['tool_management_console_get_permissions']['capabilities']
+        );
+        $this->assertSame(
+            'tool/management_console:access, moodle/course:view',
+            $functions['tool_management_console_get_learning_path_detail']['capabilities']
+        );
     }
 
     /**

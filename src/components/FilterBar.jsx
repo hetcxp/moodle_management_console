@@ -1,8 +1,9 @@
-import React, { useState, useEffect, useRef, memo } from 'react';
+import React, { useState, useEffect, useRef, useMemo, memo } from 'react';
 import { Search, X, RotateCw, Plus, Download } from 'lucide-react';
 import { Input } from './ui/Input';
 import { Button } from './ui/Button';
 import { LicensedActionButton } from './PermissionGate';
+import { createDebounce } from '../utils/timerPolicy';
 
 export const FilterBar = memo(({
   searchValue = '',
@@ -19,7 +20,21 @@ export const FilterBar = memo(({
   className = ''
 }) => {
   const [localSearch, setLocalSearch] = useState(searchValue);
-  const timeoutRef = useRef(null);
+  const onSearchChangeRef = useRef(onSearchChange);
+
+  useEffect(() => {
+    onSearchChangeRef.current = onSearchChange;
+  }, [onSearchChange]);
+
+  const debouncedSearch = useMemo(
+    () =>
+      createDebounce((val) => {
+        if (onSearchChangeRef.current) {
+          onSearchChangeRef.current(val);
+        }
+      }, 300),
+    []
+  );
 
   const activeFiltersCount = filters.filter((f) => f.value && f.value !== '' && f.value !== 'all').length;
 
@@ -30,17 +45,14 @@ export const FilterBar = memo(({
 
   const handleSearchChange = (val) => {
     setLocalSearch(val);
-    if (timeoutRef.current) clearTimeout(timeoutRef.current);
-    timeoutRef.current = setTimeout(() => {
-      onSearchChange(val);
-    }, 300);
+    debouncedSearch.run(val);
   };
 
   useEffect(() => {
     return () => {
-      if (timeoutRef.current) clearTimeout(timeoutRef.current);
+      debouncedSearch.cancel();
     };
-  }, []);
+  }, [debouncedSearch]);
 
   return (
     <div className={`flex flex-col gap-4 p-4 bg-card/60 backdrop-blur-md rounded-2xl border border-border shadow-sm mb-6 ${className}`}>
@@ -67,8 +79,9 @@ export const FilterBar = memo(({
               type="button"
               aria-label="Limpiar búsqueda"
               onClick={() => {
+                debouncedSearch.cancel();
                 setLocalSearch('');
-                onSearchChange('');
+                if (onSearchChange) onSearchChange('');
               }}
               className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground p-0.5"
             >

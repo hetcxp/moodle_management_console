@@ -151,6 +151,8 @@ export const FeedbackModal = ({
                   <button
                     key={item.id}
                     type="button"
+                    aria-label={item.label}
+                    aria-pressed={isSelected}
                     onClick={() => setType(item.id)}
                     className={`flex items-center justify-center gap-2 rounded-xl border p-2.5 text-xs font-semibold transition-all ${
                       isSelected
@@ -249,10 +251,14 @@ export const FeedbackModal = ({
               </button>
             )}
             <div className="flex items-center gap-2 ml-auto">
+              <span id="feedback-submit-status-desc" role="status" aria-live="polite" className="sr-only">
+                {submitting ? 'Enviando reporte al servidor; espera a que finalice para continuar.' : ''}
+              </span>
               <button
                 type="button"
                 onClick={onClose}
                 disabled={submitting}
+                aria-describedby={submitting ? 'feedback-submit-status-desc' : undefined}
                 className="rounded-xl px-4 py-2 text-xs font-semibold text-muted-foreground hover:bg-muted hover:text-foreground transition-colors disabled:opacity-50"
               >
                 Cancelar
@@ -260,6 +266,7 @@ export const FeedbackModal = ({
               <button
                 type="submit"
                 disabled={submitting}
+                aria-describedby={submitting ? 'feedback-submit-status-desc' : undefined}
                 className="inline-flex items-center gap-2 rounded-xl bg-primary px-5 py-2 text-xs font-bold text-primary-foreground shadow-md hover:bg-primary/90 transition-all disabled:opacity-50"
               >
                 {submitting ? (
@@ -281,23 +288,32 @@ export const FeedbackModal = ({
 
       {/* Full Image Zoom Modal */}
       {showFullImage && screenshot && (
-        <div
-          role="dialog"
+        <dialog
+          open
+          aria-modal="true"
           aria-label="Captura ampliada"
-          className="fixed inset-0 z-[10020] flex items-center justify-center p-4 bg-black/90 backdrop-blur-md"
-          onClick={() => setShowFullImage(false)}
+          className="fixed inset-0 z-[10020] m-0 flex h-screen w-screen max-h-none max-w-none items-center justify-center border-0 bg-black/90 p-4 backdrop-blur-md"
         >
-          <div className="relative max-w-5xl max-h-[90vh] overflow-auto rounded-xl border border-white/20">
+          <button
+            type="button"
+            tabIndex={-1}
+            aria-hidden="true"
+            aria-label="Cerrar vista ampliada"
+            onClick={() => setShowFullImage(false)}
+            className="fixed inset-0 h-full w-full cursor-default border-0 bg-transparent"
+          />
+          <div className="relative z-10 max-w-5xl max-h-[90vh] overflow-auto rounded-xl border border-white/20">
             <img src={screenshot} alt="Captura ampliada" className="w-full h-auto" />
             <button
               type="button"
+              aria-label="Cerrar vista ampliada"
               onClick={() => setShowFullImage(false)}
               className="absolute top-3 right-3 rounded-full bg-black/70 p-2 text-white hover:bg-black transition-colors"
             >
               <X className="h-5 w-5" aria-hidden="true" />
             </button>
           </div>
-        </div>
+        </dialog>
       )}
     </div>,
     document.body

@@ -1,7 +1,43 @@
 import { API_CONFIG } from '../config/api.js';
+import { createAbortTimeout } from '../utils/timerPolicy.js';
 
 // Maximum client session TTL aligned with Moodle token validity (8 hours)
 export const TOKEN_TTL_MS = 8 * 60 * 60 * 1000;
+const DEFAULT_AUTH_TIMEOUT_MS = 15000;
+
+function resolveTimeoutOptions(timeoutMs, externalSignal) {
+  if (timeoutMs !== null && typeof timeoutMs === 'object') {
+    return {
+      timeoutMs: timeoutMs.timeoutMs !== undefined ? timeoutMs.timeoutMs : DEFAULT_AUTH_TIMEOUT_MS,
+      externalSignal: timeoutMs.signal ?? externalSignal,
+    };
+  }
+  return {
+    timeoutMs: timeoutMs !== undefined ? timeoutMs : DEFAULT_AUTH_TIMEOUT_MS,
+    externalSignal,
+  };
+}
+
+async function withAbortTimeout(timeoutMs, externalSignal, timeoutMessage, task) {
+  const { timeoutMs: resolvedTimeoutMs, externalSignal: resolvedSignal } = resolveTimeoutOptions(timeoutMs, externalSignal);
+  const { signal, clear } = createAbortTimeout(resolvedTimeoutMs, resolvedSignal);
+
+  try {
+    return await task(signal);
+  } catch (err) {
+    if (err?.name === 'AbortError' && !resolvedSignal?.aborted) {
+      const timeoutError = new Error(
+        typeof timeoutMessage === 'function' ? timeoutMessage(resolvedTimeoutMs) : timeoutMessage
+      );
+      timeoutError.name = 'TimeoutError';
+      timeoutError.cause = err;
+      throw timeoutError;
+    }
+    throw err;
+  } finally {
+    clear();
+  }
+}
 
 export const AuthService = {
   getToken() {
@@ -72,24 +108,33 @@ export const AuthService = {
     return true;
   },
 
-  async login(username, password, _remember = false) {
+  async login(username, password, _remember = false, timeoutMs = DEFAULT_AUTH_TIMEOUT_MS, externalSignal = null) {
     const tokenUrl = new URL(API_CONFIG.baseUrl + API_CONFIG.endpoints.login, window.location.origin);
     const bodyParams = new URLSearchParams();
     bodyParams.append('username', username);
     bodyParams.append('password', password);
     bodyParams.append('service', API_CONFIG.serviceName);
 
-    const res = await fetch(tokenUrl.toString(), {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/x-www-form-urlencoded'
-      },
-      body: bodyParams
-    });
-    
-    if (!res.ok) throw new Error('Error de conexión durante el login.');
-    
-    const data = await res.json();
+    const data = await withAbortTimeout(
+      timeoutMs,
+      externalSignal,
+      (ms) => `Tiempo de espera agotado (${ms} ms) durante el login.`,
+      async (signal) => {
+        const res = await fetch(tokenUrl.toString(), {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/x-www-form-urlencoded'
+          },
+          body: bodyParams,
+          signal
+        });
+
+        if (!res.ok) throw new Error('Error de conexión durante el login.');
+
+        return await res.json();
+      }
+    );
+
     if (data.error) throw new Error(data.error);
     if (!data.token) throw new Error('Credenciales inválidas o servicio no asignado.');
     
@@ -101,8 +146,15 @@ export const AuthService = {
     infoUrl.searchParams.append('wsfunction', 'core_webservice_get_site_info');
     infoUrl.searchParams.append('moodlewsrestformat', 'json');
     
-    const infoRes = await fetch(infoUrl.toString(), { method: 'POST' });
-    const infoData = await infoRes.json();
+    const infoData = await withAbortTimeout(
+      timeoutMs,
+      externalSignal,
+      (ms) => `Tiempo de espera agotado (${ms} ms) al obtener información del sitio.`,
+      async (signal) => {
+        const infoRes = await fetch(infoUrl.toString(), { method: 'POST', signal });
+        return await infoRes.json();
+      }
+    );
     
     if (infoData.exception) throw new Error(infoData.message);
     
@@ -121,17 +173,24 @@ export const AuthService = {
     return true;
   },
 
-  async validateToken(token) {
+  async validateToken(token, timeoutMs = DEFAULT_AUTH_TIMEOUT_MS, externalSignal = null) {
     const infoUrl = new URL(API_CONFIG.baseUrl + API_CONFIG.endpoints.rest, window.location.origin);
     infoUrl.searchParams.append('wstoken', token);
     infoUrl.searchParams.append('wsfunction', 'core_webservice_get_site_info');
     infoUrl.searchParams.append('moodlewsrestformat', 'json');
     
-    const infoRes = await fetch(infoUrl.toString(), { method: 'POST' });
-    if (!infoRes.ok) {
-      throw new Error(`Error de conexión HTTP: ${infoRes.status}`);
-    }
-    const infoData = await infoRes.json();
+    const infoData = await withAbortTimeout(
+      timeoutMs,
+      externalSignal,
+      (ms) => `Tiempo de espera agotado (${ms} ms) al validar el token.`,
+      async (signal) => {
+        const infoRes = await fetch(infoUrl.toString(), { method: 'POST', signal });
+        if (!infoRes.ok) {
+          throw new Error(`Error de conexión HTTP: ${infoRes.status}`);
+        }
+        return await infoRes.json();
+      }
+    );
     
     if (infoData.exception) throw new Error(infoData.message);
     if (!infoData.userid || !infoData.username) {
@@ -164,7 +223,7 @@ export const AuthService = {
     }
   },
 
-  logout() {
+  logout(timeoutMs = DEFAULT_AUTH_TIMEOUT_MS, externalSignal = null) {
     if (!this.isEmbedded()) {
       try {
         const token = this.getToken();
@@ -175,10 +234,16 @@ export const AuthService = {
           invalidateUrl.searchParams.append('wsfunction', 'core_auth_invalidate_tokens');
           invalidateUrl.searchParams.append('moodlewsrestformat', 'json');
 
-          fetch(invalidateUrl.toString(), {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/x-www-form-urlencoded' }
-          }).catch(() => {});
+          withAbortTimeout(
+            timeoutMs,
+            externalSignal,
+            (ms) => `Tiempo de espera agotado (${ms} ms) al invalidar la sesión.`,
+            (signal) => fetch(invalidateUrl.toString(), {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+              signal
+            })
+          ).catch(() => {});
         }
       } catch { /* silent fallback */ }
     }

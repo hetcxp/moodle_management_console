@@ -26,6 +26,7 @@
 namespace tool_management_console;
 
 use advanced_testcase;
+use PHPUnit\Framework\Attributes\CoversClass;
 use tool_management_console\application\courses\course_action_usecase;
 use tool_management_console\application\courses\get_course_detail_usecase;
 use tool_management_console\application\users\user_action_usecase;
@@ -39,12 +40,12 @@ use tool_management_console\application\users\get_user_detail_usecase;
  * @category   test
  * @copyright  2026 Hector Teran
  * @license    https://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \tool_management_console\application\courses\course_action_usecase
- * @covers     \tool_management_console\application\courses\get_course_detail_usecase
- * @covers     \tool_management_console\application\users\user_action_usecase
- * @covers     \tool_management_console\application\users\user_cohort_action_usecase
- * @covers     \tool_management_console\application\users\get_user_detail_usecase
  */
+#[CoversClass(\tool_management_console\application\courses\course_action_usecase::class)]
+#[CoversClass(\tool_management_console\application\courses\get_course_detail_usecase::class)]
+#[CoversClass(\tool_management_console\application\users\user_action_usecase::class)]
+#[CoversClass(\tool_management_console\application\users\user_cohort_action_usecase::class)]
+#[CoversClass(\tool_management_console\application\users\get_user_detail_usecase::class)]
 class application_usecases_test extends advanced_testcase {
     public function test_course_action_visibility_and_dates(): void {
         $this->resetAfterTest(true);

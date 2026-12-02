@@ -57,41 +57,96 @@ class permissions extends external_api {
 
         $context = context_system::instance();
         self::validate_context($context);
+        require_capability('tool/management_console:access', $context);
 
-        $canupdatecourses = has_capability('moodle/course:update', $context)
-            || has_capability('moodle/course:visibility', $context);
+        $issiteadmin = is_siteadmin($USER->id);
+        $capabilities = self::resolve_capability_flags($context, $issiteadmin);
+        $license = self::resolve_license_metadata();
 
-        $canviewcomp = has_capability('moodle/competency:competencyview', $context)
-            || has_capability('moodle/competency:competencymanage', $context)
-            || is_siteadmin($USER->id);
+        return array_merge($capabilities, $license);
+    }
 
-        $canmanagecomp = has_capability('moodle/competency:competencymanage', $context)
-            || is_siteadmin($USER->id);
-
-        $result = [
-            'is_siteadmin'           => is_siteadmin($USER->id) ? 1 : 0,
-            'can_config_site'        => has_capability('moodle/site:config', $context) ? 1 : 0,
-            'can_view_courses'       => has_capability('moodle/course:view', $context) ? 1 : 0,
-            'can_create_courses'     => has_capability('moodle/course:create', $context) ? 1 : 0,
-            'can_update_courses'     => $canupdatecourses ? 1 : 0,
-            'can_delete_courses'     => has_capability('moodle/course:delete', $context) ? 1 : 0,
-            'can_manage_categories'  => has_capability('moodle/category:manage', $context) ? 1 : 0,
-            'can_view_users'         => has_capability('moodle/user:viewalldetails', $context) ? 1 : 0,
-            'can_update_users'       => has_capability('moodle/user:update', $context) ? 1 : 0,
-            'can_delete_users'       => has_capability('moodle/user:delete', $context) ? 1 : 0,
-            'can_view_cohorts'       => has_capability('moodle/cohort:view', $context) ? 1 : 0,
-            'can_view_competencies'  => $canviewcomp ? 1 : 0,
-            'can_manage_competencies' => $canmanagecomp ? 1 : 0,
+    /**
+     * Resolve capability flags for the current user in the system context.
+     *
+     * @param context_system $context System context.
+     * @param bool $issiteadmin Whether the current user is a site administrator.
+     * @return array
+     */
+    private static function resolve_capability_flags(context_system $context, bool $issiteadmin): array {
+        $capmap = [
+            'can_config_site'       => 'moodle/site:config',
+            'can_view_courses'      => 'moodle/course:view',
+            'can_create_courses'    => 'moodle/course:create',
+            'can_delete_courses'    => 'moodle/course:delete',
+            'can_manage_categories' => 'moodle/category:manage',
+            'can_view_users'        => 'moodle/user:viewalldetails',
+            'can_update_users'      => 'moodle/user:update',
+            'can_delete_users'      => 'moodle/user:delete',
+            'can_view_cohorts'      => 'moodle/cohort:view',
+            'can_view_reports'      => 'moodle/site:config',
         ];
 
+        $flags = ['is_siteadmin' => (int)$issiteadmin];
+        foreach ($capmap as $key => $capability) {
+            $flags[$key] = (int)has_capability($capability, $context);
+        }
+
+        $flags['can_update_courses'] = (int)self::has_any_capability(
+            $context,
+            ['moodle/course:update', 'moodle/course:visibility']
+        );
+        $flags['can_view_competencies'] = (int)($issiteadmin || self::has_any_capability(
+            $context,
+            ['moodle/competency:competencyview', 'moodle/competency:competencymanage']
+        ));
+        $flags['can_manage_competencies'] = (int)($issiteadmin || has_capability(
+            'moodle/competency:competencymanage',
+            $context
+        ));
+
+        return $flags;
+    }
+
+    /**
+     * Check whether the user holds at least one capability in the list.
+     *
+     * @param context_system $context System context.
+     * @param string[] $capabilities Capability names to evaluate.
+     * @return bool
+     */
+    private static function has_any_capability(context_system $context, array $capabilities): bool {
+        foreach ($capabilities as $capability) {
+            if (has_capability($capability, $context)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Resolve license status metadata and site identifier.
+     *
+     * @return array
+     */
+    private static function resolve_license_metadata(): array {
         $license = \tool_management_console\license_manager::get_license_info();
-        $result['can_view_reports']   = has_capability('moodle/site:config', $context) ? 1 : 0;
-        $result['is_licensed']        = $license['valid'] ? 1 : 0;
-        $result['license_status']     = $license['status'];
-        $result['license_expires_at'] = $license['expires_at'] ?? 0;
-        $result['license_days_left']  = $license['days_left'] ?? 0;
-        $result['site_identifier']    = \tool_management_console\license_manager::get_site_identifier();
-        return $result;
+        $expiresat = 0;
+        if (isset($license['expires_at'])) {
+            $expiresat = (int)$license['expires_at'];
+        }
+        $daysleft = 0;
+        if (isset($license['days_left'])) {
+            $daysleft = (int)$license['days_left'];
+        }
+
+        return [
+            'is_licensed'        => (int)(!empty($license['valid'])),
+            'license_status'     => (string)$license['status'],
+            'license_expires_at' => $expiresat,
+            'license_days_left'  => $daysleft,
+            'site_identifier'    => \tool_management_console\license_manager::get_site_identifier(),
+        ];
     }
 
     /**

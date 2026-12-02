@@ -39,8 +39,9 @@ export const FeedbackFab = ({ onNavigateToReports }) => {
           onClick={handleOpenFeedback}
           disabled={capturing}
           aria-label="Reportar problema o sugerencia"
+          aria-describedby={capturing ? 'feedback-fab-status-desc' : undefined}
           title="Reportar problema o sugerencia"
-          className="group relative flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-tr from-primary to-primary/85 text-primary-foreground shadow-xl shadow-primary/25 hover:shadow-2xl hover:shadow-primary/40 hover:-translate-y-0.5 active:translate-y-0 transition-all focus:outline-none focus:ring-4 focus:ring-primary/30"
+          className="group relative flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-tr from-primary to-primary/85 text-primary-foreground shadow-xl shadow-primary/25 hover:shadow-2xl hover:shadow-primary/40 hover:-translate-y-0.5 active:translate-y-0 transition-all focus:outline-none focus:ring-4 focus:ring-primary/30 disabled:opacity-70 disabled:cursor-wait"
         >
           {capturing ? (
             <Loader2 className="h-6 w-6 animate-spin text-white" aria-hidden="true" />
@@ -53,6 +54,9 @@ export const FeedbackFab = ({ onNavigateToReports }) => {
             Reportar error o sugerencia
           </span>
         </button>
+        <span id="feedback-fab-status-desc" role="status" aria-live="polite" className="sr-only">
+          {capturing ? 'Capturando imagen de la pantalla actual; espera un momento antes de abrir el formulario.' : ''}
+        </span>
       </div>
 
       <FeedbackModal

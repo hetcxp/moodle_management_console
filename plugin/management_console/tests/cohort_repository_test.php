@@ -26,6 +26,7 @@
 namespace tool_management_console;
 
 use advanced_testcase;
+use PHPUnit\Framework\Attributes\CoversClass;
 
 /**
  * Cohort repository test cases.
@@ -34,8 +35,8 @@ use advanced_testcase;
  * @category   test
  * @copyright  2026 Hector Teran
  * @license    https://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \tool_management_console\repository\cohort_repository
  */
+#[CoversClass(\tool_management_console\repository\cohort_repository::class)]
 class cohort_repository_test extends advanced_testcase {
     public function setUp(): void {
         $this->resetAfterTest();

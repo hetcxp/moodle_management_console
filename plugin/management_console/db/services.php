@@ -174,6 +174,7 @@ $functions = [
         'methodname'    => 'get_permissions',
         'description'   => 'Get current user adminer capabilities',
         'type'          => 'read',
+        'capabilities'  => 'tool/management_console:access',
         'ajax'          => true,
     ],
     'tool_management_console_add_user' => [
@@ -237,6 +238,7 @@ $functions = [
         'methodname'    => 'get_scales',
         'description'   => 'Get standard scales for competency frameworks',
         'type'          => 'read',
+        'capabilities'  => 'moodle/competency:competencyview',
         'ajax'          => true,
     ],
     'tool_management_console_scale_action' => [
@@ -252,6 +254,7 @@ $functions = [
         'methodname'    => 'get_competency_kpis',
         'description'   => 'Get competency global KPIs',
         'type'          => 'read',
+        'capabilities'  => 'moodle/competency:competencyview',
         'ajax'          => true,
     ],
     'tool_management_console_get_competency_frameworks' => [
@@ -259,6 +262,7 @@ $functions = [
         'methodname'    => 'get_competency_frameworks',
         'description'   => 'Get paginated competency frameworks',
         'type'          => 'read',
+        'capabilities'  => 'moodle/competency:competencyview',
         'ajax'          => true,
     ],
     'tool_management_console_get_all_competencies' => [
@@ -266,6 +270,7 @@ $functions = [
         'methodname'    => 'get_all_competencies',
         'description'   => 'Get all competencies across frameworks flat',
         'type'          => 'read',
+        'capabilities'  => 'moodle/competency:competencyview',
         'ajax'          => true,
     ],
     'tool_management_console_competency_framework_action' => [
@@ -273,6 +278,7 @@ $functions = [
         'methodname'    => 'competency_framework_action',
         'description'   => 'Create, edit, delete or toggle visibility for competency frameworks',
         'type'          => 'write',
+        'capabilities'  => 'moodle/competency:competencymanage',
         'ajax'          => true,
     ],
     'tool_management_console_get_competency_framework_detail' => [
@@ -280,6 +286,7 @@ $functions = [
         'methodname'    => 'get_competency_framework_detail',
         'description'   => 'Get competency framework detail and level 1 competencies',
         'type'          => 'read',
+        'capabilities'  => 'moodle/competency:competencyview',
         'ajax'          => true,
     ],
     'tool_management_console_competency_action' => [
@@ -287,6 +294,7 @@ $functions = [
         'methodname'    => 'competency_action',
         'description'   => 'Create, edit or delete competencies',
         'type'          => 'write',
+        'capabilities'  => 'moodle/competency:competencymanage',
         'ajax'          => true,
     ],
     'tool_management_console_get_competency_courses' => [
@@ -294,6 +302,7 @@ $functions = [
         'methodname'    => 'get_competency_courses',
         'description'   => 'Get courses linked to a competency',
         'type'          => 'read',
+        'capabilities'  => 'moodle/competency:competencyview',
         'ajax'          => true,
     ],
     'tool_management_console_competency_course_action' => [
@@ -301,6 +310,7 @@ $functions = [
         'methodname'    => 'competency_course_action',
         'description'   => 'Link or unlink courses from a competency',
         'type'          => 'write',
+        'capabilities'  => 'moodle/competency:competencymanage',
         'ajax'          => true,
     ],
     'tool_management_console_get_competency_detail' => [
@@ -308,6 +318,7 @@ $functions = [
         'methodname'    => 'get_competency_detail',
         'description'   => 'Get competency details including framework info',
         'type'          => 'read',
+        'capabilities'  => 'moodle/competency:competencyview',
         'ajax'          => true,
     ],
     'tool_management_console_get_course_available_activities' => [
@@ -315,6 +326,7 @@ $functions = [
         'methodname'    => 'get_course_available_activities',
         'description'   => 'Get course modules and check if they are linked to a competency',
         'type'          => 'read',
+        'capabilities'  => 'moodle/competency:competencyview',
         'ajax'          => true,
     ],
     'tool_management_console_module_competency_action' => [
@@ -322,6 +334,7 @@ $functions = [
         'methodname'    => 'module_competency_action',
         'description'   => 'Link, unlink or update rules for course activity competencies',
         'type'          => 'write',
+        'capabilities'  => 'moodle/competency:competencymanage',
         'ajax'          => true,
     ],
     'tool_management_console_get_competency_reviews' => [
@@ -329,6 +342,7 @@ $functions = [
         'methodname'    => 'get_competency_reviews',
         'description'   => 'Get pending and in-review student competencies',
         'type'          => 'read',
+        'capabilities'  => 'moodle/competency:competencyview',
         'ajax'          => true,
     ],
     'tool_management_console_competency_review_action' => [
@@ -336,6 +350,7 @@ $functions = [
         'methodname'    => 'competency_review_action',
         'description'   => 'Evaluate, rate and complete student competency review',
         'type'          => 'write',
+        'capabilities'  => 'moodle/competency:competencymanage',
         'ajax'          => true,
     ],
     'tool_management_console_get_competency_users' => [
@@ -343,6 +358,7 @@ $functions = [
         'methodname'    => 'get_competency_users',
         'description'   => 'Get enrolled and evaluated users for a competency with progress and evidences',
         'type'          => 'read',
+        'capabilities'  => 'moodle/competency:competencyview',
         'ajax'          => true,
     ],
     'tool_management_console_get_rubric_templates' => [
@@ -370,32 +386,36 @@ $functions = [
         'ajax'         => true,
     ],
     'tool_management_console_check_lp_dependencies' => [
-        'classname'   => 'tool_management_console\external\learning_paths',
-        'methodname'  => 'check_dependencies',
-        'description' => 'Check if mod_subcourse and local_subcourseenrol are installed and enabled',
-        'type'        => 'read',
-        'ajax'        => true,
+        'classname'    => 'tool_management_console\external\learning_paths',
+        'methodname'   => 'check_dependencies',
+        'description'  => 'Check if mod_subcourse and local_subcourseenrol are installed and enabled',
+        'type'         => 'read',
+        'capabilities' => 'tool/management_console:access',
+        'ajax'         => true,
     ],
     'tool_management_console_get_learning_paths' => [
-        'classname'   => 'tool_management_console\external\learning_paths',
-        'methodname'  => 'get_learning_paths',
-        'description' => 'Get list of learning paths with metrics',
-        'type'        => 'read',
-        'ajax'        => true,
+        'classname'    => 'tool_management_console\external\learning_paths',
+        'methodname'   => 'get_learning_paths',
+        'description'  => 'Get list of learning paths with metrics',
+        'type'         => 'read',
+        'capabilities' => 'tool/management_console:access',
+        'ajax'         => true,
     ],
     'tool_management_console_get_learning_path_detail' => [
-        'classname'   => 'tool_management_console\external\learning_paths',
-        'methodname'  => 'get_learning_path_detail',
-        'description' => 'Get learning path detail including sections and enrolments',
-        'type'        => 'read',
-        'ajax'        => true,
+        'classname'    => 'tool_management_console\external\learning_paths',
+        'methodname'   => 'get_learning_path_detail',
+        'description'  => 'Get learning path detail including sections and enrolments',
+        'type'         => 'read',
+        'capabilities' => 'tool/management_console:access, moodle/course:view',
+        'ajax'         => true,
     ],
     'tool_management_console_search_courses_for_path' => [
-        'classname'   => 'tool_management_console\external\learning_paths',
-        'methodname'  => 'search_courses_for_path',
-        'description' => 'Search available courses excluding LP category and already-linked courses',
-        'type'        => 'read',
-        'ajax'        => true,
+        'classname'    => 'tool_management_console\external\learning_paths',
+        'methodname'   => 'search_courses_for_path',
+        'description'  => 'Search available courses excluding LP category and already-linked courses',
+        'type'         => 'read',
+        'capabilities' => 'tool/management_console:access',
+        'ajax'         => true,
     ],
     'tool_management_console_create_learning_path' => [
         'classname'    => 'tool_management_console\external\learning_paths',

@@ -2,23 +2,35 @@
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
 import { AuthService } from '../services/auth.js';
 import { AdminerApi } from '../services/adminer-api.js';
+import { scheduleTimeout } from '../utils/timerPolicy.js';
 
 export const AuthContext = createContext(null);
 
 export const AuthProvider = ({ children }) => {
   const isMounted = useRef(true);
+  const pendingRetryRef = useRef(null);
   const [user, setUser] = useState(AuthService.getUser());
   const [token, setToken] = useState(AuthService.getToken());
   const [permissions, setPermissions] = useState(null);
   const [permissionsError, setPermissionsError] = useState(false);
   const [loading, setLoading] = useState(true);
 
+  const clearPendingRetry = useCallback(() => {
+    if (pendingRetryRef.current) {
+      const { cancel, resolve } = pendingRetryRef.current;
+      pendingRetryRef.current = null;
+      cancel();
+      resolve();
+    }
+  }, []);
+
   useEffect(() => {
     isMounted.current = true;
     return () => {
       isMounted.current = false;
+      clearPendingRetry();
     };
-  }, []);
+  }, [clearPendingRetry]);
 
   const fetchPermissions = useCallback(async (retry = true) => {
     try {
@@ -30,11 +42,17 @@ export const AuthProvider = ({ children }) => {
       if (retry) {
         // eslint-disable-next-line no-console
         if (import.meta.env.DEV) console.warn('Could not fetch permissions, retrying in 3s...', err);
-        return new Promise(resolve => {
-          setTimeout(async () => {
-            if (!isMounted.current) return resolve();
+        return new Promise((resolve) => {
+          clearPendingRetry();
+          const cancel = scheduleTimeout(async () => {
+            pendingRetryRef.current = null;
+            if (!isMounted.current) {
+              resolve();
+              return;
+            }
             resolve(await fetchPermissions(false));
           }, 3000);
+          pendingRetryRef.current = { cancel, resolve };
         });
       }
       if (!isMounted.current) return;

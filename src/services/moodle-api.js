@@ -1,8 +1,11 @@
 import { API_CONFIG } from '../config/api.js';
 import { AuthService } from './auth.js';
+import { createAbortTimeout } from '../utils/timerPolicy.js';
+
+const DEFAULT_API_TIMEOUT_MS = 15000;
 
 export const MoodleApi = {
-  async call(wsfunction, params = {}, customToken = null) {
+  async call(wsfunction, params = {}, customToken = null, timeoutMs = DEFAULT_API_TIMEOUT_MS, externalSignal = null) {
     const token = customToken || AuthService.getToken();
     if (!token) {
       throw new Error('No hay sesión activa o token disponible.');
@@ -35,13 +38,21 @@ export const MoodleApi = {
       appendParam(k, v);
     });
 
+    const isOptionsObj = timeoutMs !== null && typeof timeoutMs === 'object';
+    const resolvedTimeoutMs = isOptionsObj
+      ? (timeoutMs.timeoutMs !== undefined ? timeoutMs.timeoutMs : DEFAULT_API_TIMEOUT_MS)
+      : timeoutMs;
+    const resolvedSignal = isOptionsObj ? (timeoutMs.signal ?? externalSignal) : externalSignal;
+    const { signal, clear } = createAbortTimeout(resolvedTimeoutMs, resolvedSignal);
+
     try {
       const response = await fetch(url.toString(), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/x-www-form-urlencoded',
         },
-        body: formData.toString()
+        body: formData.toString(),
+        signal,
       });
 
       if (!response.ok) {
@@ -64,9 +75,18 @@ export const MoodleApi = {
 
       return data;
     } catch (err) {
+      const isTimeoutAbort = err?.name === 'AbortError' && !resolvedSignal?.aborted;
+      const finalError = isTimeoutAbort
+        ? Object.assign(
+            new Error(`Tiempo de espera agotado (${resolvedTimeoutMs} ms) al llamar a ${wsfunction}.`),
+            { name: 'TimeoutError', cause: err }
+          )
+        : err;
       // eslint-disable-next-line no-console
-      if (import.meta.env.DEV) console.error(`[MoodleApi Error in ${wsfunction}]:`, err);
-      throw err;
+      if (import.meta.env.DEV) console.error(`[MoodleApi Error in ${wsfunction}]:`, finalError);
+      throw finalError;
+    } finally {
+      clear();
     }
   }
 };

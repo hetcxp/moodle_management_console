@@ -26,6 +26,7 @@
 namespace tool_management_console;
 
 use advanced_testcase;
+use PHPUnit\Framework\Attributes\CoversClass;
 
 /**
  * Cache manager test cases.
@@ -34,8 +35,8 @@ use advanced_testcase;
  * @category   test
  * @copyright  2026 Hector Teran
  * @license    https://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \tool_management_console\cache_manager
  */
+#[CoversClass(\tool_management_console\cache_manager::class)]
 class cache_manager_test extends advanced_testcase {
     public function setUp(): void {
         $this->resetAfterTest();

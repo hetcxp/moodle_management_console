@@ -29,6 +29,7 @@ defined('MOODLE_INTERNAL') || die();
 
 use advanced_testcase;
 use context_system;
+use PHPUnit\Framework\Attributes\CoversClass;
 
 global $CFG;
 require_once($CFG->dirroot . '/webservice/tests/helpers.php');
@@ -40,8 +41,8 @@ require_once($CFG->dirroot . '/webservice/tests/helpers.php');
  * @category   test
  * @copyright  2026 Hector Teran
  * @license    https://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \tool_management_console\external\permissions
  */
+#[CoversClass(\tool_management_console\external\permissions::class)]
 class permissions_test extends advanced_testcase {
     public function test_course_action_requires_capability() {
         $this->resetAfterTest(true);
@@ -201,5 +202,43 @@ class permissions_test extends advanced_testcase {
 
         $settingspagemanager = $adminrootmanager->locate('tool_management_console_settings');
         $this->assertNull($settingspagemanager);
+    }
+
+    /**
+     * Test that permissions::get_permissions requires tool/management_console:access and exposes expected flags.
+     */
+    public function test_get_permissions_requires_access_capability_and_returns_flags(): void {
+        global $DB;
+        $this->resetAfterTest(true);
+
+        // 1. Plain authenticated user without tool/management_console:access is rejected.
+        $plainuser = $this->getDataGenerator()->create_user();
+        $this->setUser($plainuser);
+        try {
+            \tool_management_console\external\permissions::get_permissions();
+            $this->fail('Expected required_capability_exception for user without tool/management_console:access');
+        } catch (\required_capability_exception $e) {
+            $this->assertSame('nopermissions', $e->errorcode);
+        }
+
+        // 2. Manager with tool/management_console:access succeeds without site:config.
+        $manager = $this->getDataGenerator()->create_user();
+        $managerrole = $DB->get_record('role', ['shortname' => 'manager'], '*', MUST_EXIST);
+        role_assign($managerrole->id, $manager->id, context_system::instance()->id);
+        $this->setUser($manager);
+
+        $managerperms = \tool_management_console\external\permissions::get_permissions();
+        $this->assertIsArray($managerperms);
+        $this->assertSame(0, $managerperms['is_siteadmin']);
+        $this->assertSame(0, $managerperms['can_config_site']);
+        $this->assertSame(0, $managerperms['can_view_reports']);
+        $this->assertArrayHasKey('site_identifier', $managerperms);
+
+        // 3. Site administrator receives full admin flags.
+        $this->setAdminUser();
+        $adminperms = \tool_management_console\external\permissions::get_permissions();
+        $this->assertSame(1, $adminperms['is_siteadmin']);
+        $this->assertSame(1, $adminperms['can_config_site']);
+        $this->assertSame(1, $adminperms['can_view_reports']);
     }
 }

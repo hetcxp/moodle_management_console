@@ -2,36 +2,45 @@
 import React, { createContext, useContext, useState, useCallback } from 'react';
 import { CheckCircle2, AlertCircle, Info, X } from 'lucide-react';
 import { cn } from '../../lib/utils';
+import { scheduleTimeout } from '../../utils/timerPolicy';
 
 const ToastContext = createContext(null);
 
 const ToastItem = ({ toast, onRemove }) => {
-  const timerRef = React.useRef(null);
+  const cancelTimerRef = React.useRef(null);
   const remainingRef = React.useRef(toast.duration || 4000);
   const startRef = React.useRef(Date.now());
 
+  const cancelPendingTimer = React.useCallback(() => {
+    if (cancelTimerRef.current) {
+      cancelTimerRef.current();
+      cancelTimerRef.current = null;
+    }
+  }, []);
+
   const startTimer = React.useCallback(() => {
+    cancelPendingTimer();
     startRef.current = Date.now();
-    timerRef.current = setTimeout(() => {
+    cancelTimerRef.current = scheduleTimeout(() => {
+      cancelTimerRef.current = null;
       onRemove(toast.id);
     }, remainingRef.current);
-  }, [onRemove, toast.id]);
+  }, [cancelPendingTimer, onRemove, toast.id]);
 
-  const pauseTimer = () => {
-    if (timerRef.current) {
-      clearTimeout(timerRef.current);
-      timerRef.current = null;
+  const pauseTimer = React.useCallback(() => {
+    if (cancelTimerRef.current) {
+      cancelPendingTimer();
       const elapsed = Date.now() - startRef.current;
       remainingRef.current = Math.max(0, remainingRef.current - elapsed);
     }
-  };
+  }, [cancelPendingTimer]);
 
   React.useEffect(() => {
     startTimer();
     return () => {
-      if (timerRef.current) clearTimeout(timerRef.current);
+      cancelPendingTimer();
     };
-  }, [startTimer]);
+  }, [startTimer, cancelPendingTimer]);
 
   const icons = {
     success: <CheckCircle2 className="h-5 w-5 text-emerald-500 shrink-0" aria-hidden="true" />,

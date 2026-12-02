@@ -14,35 +14,37 @@ export const Dialog = ({ open, onClose, onOpenChange, title, description, childr
   }, [onClose, onOpenChange]);
 
   useEffect(() => {
-    if (open && typeof document !== 'undefined') {
-      lastFocusedElementRef.current = document.activeElement;
-      const originalOverflow = document.body.style.overflow;
-      document.body.style.overflow = 'hidden';
+    if (!open || typeof document === 'undefined') return undefined;
 
-      const focusTimer = setTimeout(() => {
-        if (!modalRef.current) return;
-        const firstFocusable = modalRef.current.querySelector(
-          'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
-        );
-        if (firstFocusable) {
-          firstFocusable.focus();
-        }
-      }, 50);
-
-      return () => {
-        clearTimeout(focusTimer);
-        document.body.style.overflow = originalOverflow;
-        if (lastFocusedElementRef.current && typeof lastFocusedElementRef.current.focus === 'function') {
-          const el = lastFocusedElementRef.current;
-          lastFocusedElementRef.current = null;
-          setTimeout(() => el.focus(), 0);
-        }
-      };
+    const activeElement = document.activeElement;
+    if (activeElement && (!modalRef.current || !modalRef.current.contains(activeElement))) {
+      lastFocusedElementRef.current = activeElement;
     }
+
+    const originalOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
+    if (modalRef.current && !modalRef.current.contains(document.activeElement)) {
+      const firstFocusable = modalRef.current.querySelector(
+        'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+      );
+      if (firstFocusable && typeof firstFocusable.focus === 'function') {
+        firstFocusable.focus();
+      }
+    }
+
+    return () => {
+      document.body.style.overflow = originalOverflow;
+      const previousElement = lastFocusedElementRef.current;
+      lastFocusedElementRef.current = null;
+      if (previousElement && typeof previousElement.focus === 'function' && previousElement.isConnected !== false) {
+        previousElement.focus();
+      }
+    };
   }, [open]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || typeof window === 'undefined') return undefined;
 
     const handleKeyDown = (e) => {
       if (e.key === 'Escape') {
