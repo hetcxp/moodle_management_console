@@ -190,8 +190,6 @@ class competencies extends external_api {
         int $ruleoutcome = 1,
         string $ruleconfig = ''
     ): array {
-        global $USER;
-
         $context = context_system::instance();
         self::validate_context($context);
         self::check_manage_capability($context);
@@ -210,6 +208,8 @@ class competencies extends external_api {
             'ruleconfig'   => $ruleconfig,
         ]);
 
+        $ruleparams = self::resolve_competency_rule_params($params);
+
         return competency_repository::competency_action(
             (string)$params['action'],
             (int)$params['competencyid'],
@@ -218,11 +218,40 @@ class competencies extends external_api {
             (string)$params['shortname'],
             (string)$params['idnumber'],
             (string)$params['description'],
-            (string)($params['ruletype'] ?? ''),
-            (int)($params['ruleoutcome'] ?? 1),
-            (string)($params['ruleconfig'] ?? ''),
-            !empty($USER->id) ? (int)$USER->id : 0
+            $ruleparams['ruletype'],
+            $ruleparams['ruleoutcome'],
+            $ruleparams['ruleconfig'],
+            self::resolve_actor_userid()
         );
+    }
+
+    /**
+     * Extract normalized rule parameters for competency action.
+     *
+     * @param array $params
+     * @return array
+     */
+    private static function resolve_competency_rule_params(array $params): array {
+        return [
+            'ruletype'    => isset($params['ruletype']) ? (string)$params['ruletype'] : '',
+            'ruleoutcome' => isset($params['ruleoutcome']) ? (int)$params['ruleoutcome'] : 1,
+            'ruleconfig'  => isset($params['ruleconfig']) ? (string)$params['ruleconfig'] : '',
+        ];
+    }
+
+    /**
+     * Resolve the current authenticated user ID.
+     *
+     * @return int
+     */
+    private static function resolve_actor_userid(): int {
+        global $USER;
+
+        if (!empty($USER->id)) {
+            return (int)$USER->id;
+        }
+
+        return 0;
     }
 
     /**

@@ -64,31 +64,57 @@ class course_action_usecase {
             $transaction->allow_commit();
             return $result;
         } catch (\Throwable $e) {
-            try {
-                $transaction->rollback($e);
-            } catch (\Throwable $rollbackex) {
-                if ($rollbackex !== $e) {
-                    throw $rollbackex;
-                }
+            return self::handle_execution_exception($transaction, $e);
+        }
+    }
+
+    /**
+     * Safely rollback a delegated transaction, rethrowing unexpected rollback exceptions.
+     *
+     * @param \moodle_transaction $transaction Active delegated transaction.
+     * @param \Throwable $e Original exception triggering rollback.
+     * @return void
+     * @throws \Throwable When rollback throws a distinct exception.
+     */
+    private static function rollback_safely($transaction, \Throwable $e): void {
+        try {
+            $transaction->rollback($e);
+        } catch (\Throwable $rollbackex) {
+            if ($rollbackex !== $e) {
+                throw $rollbackex;
             }
-            $isnoperm = ($e instanceof \moodle_exception && $e->errorcode === 'nopermissions');
-            if ($e instanceof \required_capability_exception || $isnoperm) {
-                throw $e;
-            }
-            if ($e instanceof \dml_exception) {
-                debugging(get_class($e) . ': Database query execution error', DEBUG_DEVELOPER);
-            } else {
-                debugging($e->getMessage(), DEBUG_DEVELOPER);
-            }
-            $message = ($e instanceof \moodle_exception && !($e instanceof \dml_exception))
+        }
+    }
+
+    /**
+     * Rollback transaction, rethrow permission exceptions, and return normalised error payload.
+     *
+     * @param \moodle_transaction $transaction Active delegated transaction.
+     * @param \Throwable $e Exception caught during execution.
+     * @return array Normalised error response array.
+     * @throws \Throwable When permission or rollback error must propagate.
+     */
+    private static function handle_execution_exception($transaction, \Throwable $e): array {
+        self::rollback_safely($transaction, $e);
+
+        $isnoperm = ($e instanceof \moodle_exception && $e->errorcode === 'nopermissions');
+        if ($e instanceof \required_capability_exception || $isnoperm) {
+            throw $e;
+        }
+        if ($e instanceof \dml_exception) {
+            debugging(get_class($e) . ': Database query execution error', DEBUG_DEVELOPER);
+            $message = 'An error occurred while processing the course action.';
+        } else {
+            debugging($e->getMessage(), DEBUG_DEVELOPER);
+            $message = ($e instanceof \moodle_exception)
                 ? $e->getMessage()
                 : 'An error occurred while processing the course action.';
-            return [
-                'success'       => false,
-                'message'       => $message,
-                'affectedcount' => 0,
-            ];
         }
+        return [
+            'success'       => false,
+            'message'       => $message,
+            'affectedcount' => 0,
+        ];
     }
 
     /**

@@ -52,72 +52,116 @@ class user_action_usecase {
         global $DB, $CFG;
         require_once($CFG->dirroot . '/user/lib.php');
 
-        $allowed = ['suspend', 'activate', 'delete', 'message', 'send_temp_password', 'reset_password'];
-        if (!in_array($action, $allowed, true)) {
-            return [
-                'success'       => false,
-                'message'       => 'Invalid action: ' . $action,
-                'affectedcount' => 0,
-            ];
+        $validated = self::validate_and_sanitize_inputs($action, $userids);
+        if ($validated['error'] !== null) {
+            return $validated['error'];
         }
 
-        $rawuserids = (array)$userids;
-        $cleanuserids = array_values(array_filter(array_map('intval', $rawuserids), fn($id) => $id > 0));
-        if (!empty($rawuserids) && empty($cleanuserids)) {
-            return [
-                'success'       => false,
-                'message'       => 'No valid user IDs provided.',
-                'affectedcount' => 0,
-            ];
-        }
         $context = context_system::instance();
         $transaction = $DB->start_delegated_transaction();
 
         try {
-            $affected = self::dispatch_action($action, $cleanuserids, $messagetext, $context);
+            $affected = self::dispatch_action($action, $validated['userids'], $messagetext, $context);
             if ($affected === -1) {
                 $transaction->allow_commit();
-                return [
-                    'success'       => false,
-                    'message'       => 'Invalid action: ' . $action,
-                    'affectedcount' => 0,
-                ];
+                return self::build_response(false, 'Invalid action: ' . $action, 0);
             }
 
             self::post_action_cleanup($action);
             $transaction->allow_commit();
 
-            return [
-                'success'       => true,
-                'message'       => "User action {$action} executed on {$affected} users.",
-                'affectedcount' => $affected,
-            ];
+            return self::build_response(true, "User action {$action} executed on {$affected} users.", $affected);
         } catch (\Throwable $e) {
-            try {
-                $transaction->rollback($e);
-            } catch (\Throwable $rollbackex) {
-                if ($rollbackex !== $e) {
-                    throw $rollbackex;
-                }
-            }
-            $isnoperm = ($e instanceof \moodle_exception && $e->errorcode === 'nopermissions');
-            if ($e instanceof \required_capability_exception || $isnoperm) {
-                throw $e;
-            }
-            if ($e instanceof \dml_exception) {
-                debugging(get_class($e) . ': Database query execution error', DEBUG_DEVELOPER);
-            } else {
-                debugging($e->getMessage(), DEBUG_DEVELOPER);
-            }
-            $message = ($e instanceof \moodle_exception && !($e instanceof \dml_exception))
-                ? $e->getMessage()
-                : 'An error occurred while processing the user action.';
+            return self::handle_execution_exception($transaction, $e);
+        }
+    }
+
+    /**
+     * Validate action key and sanitize positive target user IDs.
+     *
+     * @param string $action Action key.
+     * @param array $userids Raw user ID list.
+     * @return array Map with 'error' (array|null) and 'userids' (int[]).
+     */
+    private static function validate_and_sanitize_inputs(string $action, array $userids): array {
+        $allowed = ['suspend', 'activate', 'delete', 'message', 'send_temp_password', 'reset_password'];
+        if (!in_array($action, $allowed, true)) {
             return [
-                'success'       => false,
-                'message'       => $message,
-                'affectedcount' => 0,
+                'error'   => self::build_response(false, 'Invalid action: ' . $action, 0),
+                'userids' => [],
             ];
         }
+
+        $cleanuserids = array_values(array_filter(array_map('intval', $userids), fn($id) => $id > 0));
+        if (!empty($userids) && empty($cleanuserids)) {
+            return [
+                'error'   => self::build_response(false, 'No valid user IDs provided.', 0),
+                'userids' => [],
+            ];
+        }
+
+        return ['error' => null, 'userids' => $cleanuserids];
+    }
+
+    /**
+     * Safely rollback a delegated transaction, rethrowing unexpected rollback failures.
+     *
+     * @param \moodle_transaction $transaction Active delegated transaction.
+     * @param \Throwable $e Original exception triggering rollback.
+     * @return void
+     * @throws \Throwable When rollback throws a distinct exception.
+     */
+    private static function rollback_safely($transaction, \Throwable $e): void {
+        try {
+            $transaction->rollback($e);
+        } catch (\Throwable $rollbackex) {
+            if ($rollbackex !== $e) {
+                throw $rollbackex;
+            }
+        }
+    }
+
+    /**
+     * Rollback transaction, rethrow permission exceptions, and build normalised error payload.
+     *
+     * @param \moodle_transaction $transaction Active delegated transaction.
+     * @param \Throwable $e Exception caught during execution.
+     * @return array Normalised error response array.
+     * @throws \Throwable When permission or rollback error must propagate.
+     */
+    private static function handle_execution_exception($transaction, \Throwable $e): array {
+        self::rollback_safely($transaction, $e);
+
+        $isnoperm = ($e instanceof \moodle_exception && $e->errorcode === 'nopermissions');
+        if ($e instanceof \required_capability_exception || $isnoperm) {
+            throw $e;
+        }
+        if ($e instanceof \dml_exception) {
+            debugging(get_class($e) . ': Database query execution error', DEBUG_DEVELOPER);
+            $message = 'An error occurred while processing the user action.';
+        } else {
+            debugging($e->getMessage(), DEBUG_DEVELOPER);
+            $message = ($e instanceof \moodle_exception)
+                ? $e->getMessage()
+                : 'An error occurred while processing the user action.';
+        }
+        return self::build_response(false, $message, 0);
+    }
+
+    /**
+     * Build normalised response dictionary.
+     *
+     * @param bool $success Operation outcome.
+     * @param string $message Summary message.
+     * @param int $affectedcount Affected user count.
+     * @return array Normalised response map.
+     */
+    private static function build_response(bool $success, string $message, int $affectedcount): array {
+        return [
+            'success'       => $success,
+            'message'       => $message,
+            'affectedcount' => $affectedcount,
+        ];
     }
 
     /**

@@ -51,25 +51,60 @@ class user_cohort_action_usecase {
     public static function execute(array $params): array {
         global $DB;
 
+        $validationerror = self::validate_basic_inputs($params);
+        if ($validationerror !== null) {
+            return $validationerror;
+        }
+
+        $resolved = self::resolve_target_cohorts($params);
+        if ($resolved['error'] !== null) {
+            return $resolved['error'];
+        }
+
+        $userid = (int)$params['userid'];
+        $action = (string)$params['action'];
+        $user = user_repository::get_user_strict($userid);
+        $transaction = null;
+
+        try {
+            $transaction = $DB->start_delegated_transaction();
+            $affected = self::apply_cohort_action($action, (int)$user->id, $resolved['cohortids']);
+            $transaction->allow_commit();
+
+            return self::build_response(true, 'Cohorts updated for user.', $affected);
+        } catch (Throwable $e) {
+            return self::handle_execution_exception($transaction, $e);
+        }
+    }
+
+    /**
+     * Validate required user ID and cohort action parameters.
+     *
+     * @param array $params Input parameter dictionary.
+     * @return array|null Normalised error response or null when inputs are valid.
+     */
+    private static function validate_basic_inputs(array $params): ?array {
         $userid = isset($params['userid']) ? (int)$params['userid'] : 0;
         if ($userid <= 0) {
-            return [
-                'success'       => false,
-                'message'       => 'Valid user ID is required.',
-                'affectedcount' => 0,
-            ];
+            return self::build_response(false, 'Valid user ID is required.', 0);
         }
 
         $action = isset($params['action']) ? (string)$params['action'] : '';
         $allowed = ['add', 'remove'];
         if (!in_array($action, $allowed, true)) {
-            return [
-                'success'       => false,
-                'message'       => 'Invalid cohort action.',
-                'affectedcount' => 0,
-            ];
+            return self::build_response(false, 'Invalid cohort action.', 0);
         }
 
+        return null;
+    }
+
+    /**
+     * Sanitize requested cohort IDs and intersect against existing cohorts in repository.
+     *
+     * @param array $params Input parameter dictionary.
+     * @return array Map with 'error' (array|null) and 'cohortids' (int[]).
+     */
+    private static function resolve_target_cohorts(array $params): array {
         $rawcohortids = isset($params['cohortids']) ? (array)$params['cohortids'] : [];
         $cohortids = array_values(array_unique(array_filter(
             array_map('intval', $rawcohortids),
@@ -78,71 +113,115 @@ class user_cohort_action_usecase {
 
         if (empty($cohortids)) {
             return [
-                'success'       => true,
-                'message'       => 'No cohorts to process.',
-                'affectedcount' => 0,
+                'error'     => self::build_response(true, 'No cohorts to process.', 0),
+                'cohortids' => [],
             ];
         }
 
         $existingcohorts = user_repository::get_existing_cohort_ids($cohortids);
-        $cohortids = array_values(array_intersect($cohortids, $existingcohorts));
+        $validids = array_values(array_intersect($cohortids, $existingcohorts));
 
-        if (empty($cohortids)) {
+        if (empty($validids)) {
             return [
-                'success'       => false,
-                'message'       => 'None of the specified cohorts exist.',
-                'affectedcount' => 0,
+                'error'     => self::build_response(false, 'None of the specified cohorts exist.', 0),
+                'cohortids' => [],
             ];
         }
 
-        $user = user_repository::get_user_strict($userid);
+        return ['error' => null, 'cohortids' => $validids];
+    }
+
+    /**
+     * Apply the requested membership action across all validated cohort IDs.
+     *
+     * @param string $action Cohort action ('add' or 'remove').
+     * @param int $userid Target user ID.
+     * @param array $cohortids Validated existing cohort IDs.
+     * @return int Count of modified cohort memberships.
+     */
+    private static function apply_cohort_action(string $action, int $userid, array $cohortids): int {
         $affected = 0;
-        $transaction = null;
-
-        try {
-            $transaction = $DB->start_delegated_transaction();
-
-            foreach ($cohortids as $cohortid) {
-                if ($action === 'add') {
-                    if (!cohort_is_member($cohortid, $user->id)) {
-                        cohort_add_member($cohortid, $user->id);
-                        $affected++;
-                    }
-                } else if ($action === 'remove') {
-                    if (cohort_is_member($cohortid, $user->id)) {
-                        cohort_remove_member($cohortid, $user->id);
-                        $affected++;
-                    }
-                }
+        foreach ($cohortids as $cohortid) {
+            if (self::toggle_cohort_membership($action, $cohortid, $userid)) {
+                $affected++;
             }
-
-            $transaction->allow_commit();
-
-            return [
-                'success'       => true,
-                'message'       => 'Cohorts updated for user.',
-                'affectedcount' => $affected,
-            ];
-        } catch (Throwable $e) {
-            if ($transaction && !$transaction->is_disposed()) {
-                try {
-                    $transaction->rollback($e);
-                } catch (Throwable $rollbackex) {
-                    debugging('Transaction rollback failed: ' . $rollbackex->getMessage(), DEBUG_DEVELOPER);
-                }
-            }
-
-            $isnoperm = ($e instanceof moodle_exception && $e->errorcode === 'nopermissions');
-            if ($e instanceof required_capability_exception || $isnoperm) {
-                throw $e;
-            }
-
-            debugging('Cohort update failed: ' . get_class($e) . ' (' . $e->getCode() . ')', DEBUG_DEVELOPER);
-            return [
-                'success'       => false,
-                'message'       => 'Failed to modify user cohorts.',
-                'affectedcount' => 0,
-            ];
         }
+        return $affected;
+    }
+
+    /**
+     * Add or remove a single cohort membership when current state differs.
+     *
+     * @param string $action Cohort action ('add' or 'remove').
+     * @param int $cohortid Target cohort ID.
+     * @param int $userid Target user ID.
+     * @return bool True if membership state changed.
+     */
+    private static function toggle_cohort_membership(string $action, int $cohortid, int $userid): bool {
+        $ismember = cohort_is_member($cohortid, $userid);
+        if ($action === 'add' && !$ismember) {
+            cohort_add_member($cohortid, $userid);
+            return true;
+        }
+        if ($action === 'remove' && $ismember) {
+            cohort_remove_member($cohortid, $userid);
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     * Rollback active transaction if not yet disposed.
+     *
+     * @param \moodle_transaction|null $transaction Active delegated transaction or null.
+     * @param Throwable $e Exception triggering rollback.
+     * @return void
+     */
+    private static function rollback_safely($transaction, Throwable $e): void {
+        if (!$transaction || $transaction->is_disposed()) {
+            return;
+        }
+        try {
+            $transaction->rollback($e);
+        } catch (Throwable $rollbackex) {
+            debugging('Transaction rollback failed: ' . $rollbackex->getMessage(), DEBUG_DEVELOPER);
+        }
+    }
+
+    /**
+     * Rollback transaction, rethrow permission exceptions, and return error payload.
+     *
+     * @param \moodle_transaction|null $transaction Active delegated transaction or null.
+     * @param Throwable $e Caught exception.
+     * @return array Normalised error response array.
+     * @throws required_capability_exception If authorization checks fail.
+     * @throws moodle_exception If permission checks fail.
+     */
+    private static function handle_execution_exception($transaction, Throwable $e): array {
+        self::rollback_safely($transaction, $e);
+
+        $isnoperm = ($e instanceof moodle_exception && $e->errorcode === 'nopermissions');
+        if ($e instanceof required_capability_exception || $isnoperm) {
+            throw $e;
+        }
+
+        debugging('Cohort update failed: ' . get_class($e) . ' (' . $e->getCode() . ')', DEBUG_DEVELOPER);
+        return self::build_response(false, 'Failed to modify user cohorts.', 0);
+    }
+
+    /**
+     * Build standard usecase response array.
+     *
+     * @param bool $success Operation outcome.
+     * @param string $message Summary message.
+     * @param int $affectedcount Number of affected items.
+     * @return array Standard response dictionary.
+     */
+    private static function build_response(bool $success, string $message, int $affectedcount): array {
+        return [
+            'success'       => $success,
+            'message'       => $message,
+            'affectedcount' => $affectedcount,
+        ];
     }
 }

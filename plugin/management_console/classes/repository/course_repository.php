@@ -632,6 +632,34 @@ class course_repository {
      * @return array
      */
     public static function get_course_competencies(int $courseid): array {
+        $records = self::fetch_course_competency_records($courseid);
+        $modulesbycomp = self::fetch_course_competency_modules($courseid);
+        $totalenrolled = self::count_course_active_enrolled_users($courseid);
+        $completedrecords = self::fetch_course_competency_completions($courseid);
+
+        $competencies = [];
+        foreach ($records as $r) {
+            $completedcount = isset($completedrecords[$r->competencyid])
+                ? (int)$completedrecords[$r->competencyid]->completedcount
+                : 0;
+            $activities = isset($modulesbycomp[$r->competencyid]) ? $modulesbycomp[$r->competencyid] : [];
+            $competencies[] = self::format_course_competency_record(
+                $r,
+                $totalenrolled,
+                $completedcount,
+                $activities
+            );
+        }
+        return $competencies;
+    }
+
+    /**
+     * Fetch raw competency records linked to a course.
+     *
+     * @param int $courseid Course ID.
+     * @return array Raw DB records.
+     */
+    private static function fetch_course_competency_records(int $courseid): array {
         global $DB;
         $sql = "
             SELECT cc.id, cc.competencyid, cc.ruleoutcome, cc.sortorder, cc.timecreated,
@@ -647,8 +675,17 @@ class course_repository {
              WHERE cc.courseid = :courseid
           ORDER BY cc.sortorder ASC, c.shortname ASC
         ";
-        $records = $DB->get_records_sql($sql, ['courseid' => $courseid]);
+        return $DB->get_records_sql($sql, ['courseid' => $courseid]);
+    }
 
+    /**
+     * Fetch course activities linked to competencies grouped by competency ID.
+     *
+     * @param int $courseid Course ID.
+     * @return array Map of competency ID => activity arrays.
+     */
+    private static function fetch_course_competency_modules(int $courseid): array {
+        global $DB;
         $sqlmodules = "
             SELECT mc.id, mc.competencyid, mc.cmid, mc.ruleoutcome, mc.sortorder, mc.timecreated,
                    cm.module AS moduleid, m.name AS modname, cm.instance, cm.section, cm.visible
@@ -659,8 +696,22 @@ class course_repository {
           ORDER BY mc.sortorder ASC, mc.id ASC
         ";
         $modulerecords = $DB->get_records_sql($sqlmodules, ['courseid' => $courseid]);
+        $namesbymodinstance = self::fetch_activity_names_by_module($modulerecords);
 
-        // Batch fetch activity names grouped by module to avoid N+1 queries.
+        $modulesbycomp = [];
+        foreach ($modulerecords as $mr) {
+            $modulesbycomp[$mr->competencyid][] = self::format_competency_module_record($mr, $namesbymodinstance);
+        }
+        return $modulesbycomp;
+    }
+
+    /**
+     * Batch fetch activity names grouped by module name to avoid N+1 queries.
+     *
+     * @param array $modulerecords Raw module competency records.
+     * @return array Map of modname => [instance => name].
+     */
+    private static function fetch_activity_names_by_module(array $modulerecords): array {
         $instancesbymod = [];
         foreach ($modulerecords as $mr) {
             $instancesbymod[$mr->modname][$mr->instance] = (int)$mr->instance;
@@ -668,52 +719,91 @@ class course_repository {
 
         $namesbymodinstance = [];
         foreach ($instancesbymod as $modname => $instances) {
-            if (empty($instances)) {
-                continue;
-            }
-            try {
-                [$insql, $inparams] = $DB->get_in_or_equal(array_values($instances));
-                $names = $DB->get_records_select_menu($modname, "id $insql", $inparams, '', 'id, name');
-                if ($names) {
-                    $namesbymodinstance[$modname] = $names;
-                }
-            } catch (\Exception $e) {
-                debugging("AdminerApi: " . $e->getMessage(), DEBUG_DEVELOPER);
+            $names = self::fetch_module_instance_names((string)$modname, $instances);
+            if (!empty($names)) {
+                $namesbymodinstance[$modname] = $names;
             }
         }
+        return $namesbymodinstance;
+    }
 
-        $modulesbycomp = [];
-        foreach ($modulerecords as $mr) {
-            $activityname = $namesbymodinstance[$mr->modname][$mr->instance] ?? '';
-            if (empty($activityname)) {
-                $activityname = ucfirst($mr->modname) . ' #' . $mr->instance;
-            }
+    /**
+     * Fetch instance names for a specific module table.
+     *
+     * @param string $modname Module table name.
+     * @param array $instances List of instance IDs.
+     * @return array Map of instance ID => name.
+     */
+    private static function fetch_module_instance_names(string $modname, array $instances): array {
+        global $DB;
+        if (empty($instances)) {
+            return [];
+        }
+        try {
+            [$insql, $inparams] = $DB->get_in_or_equal(array_values($instances));
+            return $DB->get_records_select_menu($modname, "id $insql", $inparams, '', 'id, name') ?: [];
+        } catch (\Exception $e) {
+            debugging("AdminerApi: " . $e->getMessage(), DEBUG_DEVELOPER);
+            return [];
+        }
+    }
 
-            $modulesbycomp[$mr->competencyid][] = [
-                'id'          => (int)$mr->id,
-                'cmid'        => (int)$mr->cmid,
-                'modname'     => (string)$mr->modname,
-                'name'        => (string)$activityname,
-                'ruleoutcome' => (int)$mr->ruleoutcome,
-                'sortorder'   => (int)$mr->sortorder,
-                'timecreated' => (int)$mr->timecreated,
-            ];
+    /**
+     * Format a single competency-linked module record.
+     *
+     * @param \stdClass $mr Raw module competency record.
+     * @param array $namesbymodinstance Resolved activity names by module and instance.
+     * @return array Formatted activity data.
+     */
+    private static function format_competency_module_record(\stdClass $mr, array $namesbymodinstance): array {
+        $activityname = isset($namesbymodinstance[$mr->modname][$mr->instance])
+            ? $namesbymodinstance[$mr->modname][$mr->instance]
+            : '';
+        if (empty($activityname)) {
+            $activityname = ucfirst($mr->modname) . ' #' . $mr->instance;
         }
 
+        return [
+            'id'          => (int)$mr->id,
+            'cmid'        => (int)$mr->cmid,
+            'modname'     => (string)$mr->modname,
+            'name'        => (string)$activityname,
+            'ruleoutcome' => (int)$mr->ruleoutcome,
+            'sortorder'   => (int)$mr->sortorder,
+            'timecreated' => (int)$mr->timecreated,
+        ];
+    }
+
+    /**
+     * Count active enrolled users in a course.
+     *
+     * @param int $courseid Course ID.
+     * @return int Active enrolled user count.
+     */
+    private static function count_course_active_enrolled_users(int $courseid): int {
+        global $DB;
         $sqlenrolled = "
             SELECT COUNT(DISTINCT ue.userid)
               FROM {enrol} e
               JOIN {user_enrolments} ue ON ue.enrolid = e.id AND ue.status = 0
              WHERE e.courseid = :courseid
         ";
-        $totalenrolled = 0;
         try {
-            $totalenrolled = (int)$DB->count_records_sql($sqlenrolled, ['courseid' => $courseid]);
+            return (int)$DB->count_records_sql($sqlenrolled, ['courseid' => $courseid]);
         } catch (\Exception $e) {
             debugging("AdminerApi: " . $e->getMessage(), DEBUG_DEVELOPER);
-            $totalenrolled = 0;
+            return 0;
         }
+    }
 
+    /**
+     * Fetch proficient user counts per competency in a course.
+     *
+     * @param int $courseid Course ID.
+     * @return array Records indexed by competency ID.
+     */
+    private static function fetch_course_competency_completions(int $courseid): array {
+        global $DB;
         $sqlcompleted = "
             SELECT c.competencyid, COUNT(DISTINCT ue.userid) AS completedcount
               FROM {competency_coursecomp} c
@@ -726,43 +816,51 @@ class course_repository {
              WHERE c.courseid = :courseid AND (ucc.id IS NOT NULL OR uc.id IS NOT NULL)
           GROUP BY c.competencyid
         ";
-        $completedrecords = [];
         try {
-            $completedrecords = $DB->get_records_sql($sqlcompleted, ['courseid' => $courseid]);
+            return $DB->get_records_sql($sqlcompleted, ['courseid' => $courseid]);
         } catch (\Exception $e) {
             debugging("AdminerApi: " . $e->getMessage(), DEBUG_DEVELOPER);
-            $completedrecords = [];
+            return [];
         }
+    }
 
-        $competencies = [];
-        foreach ($records as $r) {
-            $completedcount = isset($completedrecords[$r->competencyid])
-                ? (int)$completedrecords[$r->competencyid]->completedcount
-                : 0;
-            $progress = $totalenrolled > 0 ? round(($completedcount / $totalenrolled) * 100) : 0;
+    /**
+     * Format a course competency output item with progress metrics.
+     *
+     * @param \stdClass $r Raw competency record.
+     * @param int $totalenrolled Active enrolled users count.
+     * @param int $completedcount Proficient users count.
+     * @param array $activities Linked module activities.
+     * @return array Formatted course competency entry.
+     */
+    private static function format_course_competency_record(
+        \stdClass $r,
+        int $totalenrolled,
+        int $completedcount,
+        array $activities
+    ): array {
+        $progress = $totalenrolled > 0 ? round(($completedcount / $totalenrolled) * 100) : 0;
 
-            $competencies[] = [
-                'id'                  => (int)$r->competencyid,
-                'linkid'              => (int)$r->id,
-                'shortname'           => (string)$r->shortname,
-                'idnumber'            => (string)($r->idnumber ?? ''),
-                'description'         => (string)($r->description ?? ''),
-                'parentid'            => (int)$r->parentid,
-                'parentname'          => (string)($r->parentname ?? ''),
-                'path'                => (string)$r->path,
-                'frameworkid'         => (int)$r->frameworkid,
-                'frameworkname'       => (string)$r->frameworkname,
-                'frameworkidnumber'   => (string)($r->frameworkidnumber ?? ''),
-                'frameworkvisible'    => (int)$r->frameworkvisible,
-                'ruleoutcome'         => (int)$r->ruleoutcome,
-                'sortorder'           => (int)$r->sortorder,
-                'timecreated'         => (int)$r->timecreated,
-                'enrolledcount'       => $totalenrolled,
-                'completedcount'      => $completedcount,
-                'progress'            => $progress,
-                'activities'          => $modulesbycomp[$r->competencyid] ?? [],
-            ];
-        }
-        return $competencies;
+        return [
+            'id'                => (int)$r->competencyid,
+            'linkid'            => (int)$r->id,
+            'shortname'         => (string)$r->shortname,
+            'idnumber'          => isset($r->idnumber) ? (string)$r->idnumber : '',
+            'description'       => isset($r->description) ? (string)$r->description : '',
+            'parentid'          => (int)$r->parentid,
+            'parentname'        => isset($r->parentname) ? (string)$r->parentname : '',
+            'path'              => (string)$r->path,
+            'frameworkid'       => (int)$r->frameworkid,
+            'frameworkname'     => (string)$r->frameworkname,
+            'frameworkidnumber' => isset($r->frameworkidnumber) ? (string)$r->frameworkidnumber : '',
+            'frameworkvisible'  => (int)$r->frameworkvisible,
+            'ruleoutcome'       => (int)$r->ruleoutcome,
+            'sortorder'         => (int)$r->sortorder,
+            'timecreated'       => (int)$r->timecreated,
+            'enrolledcount'     => $totalenrolled,
+            'completedcount'    => $completedcount,
+            'progress'          => $progress,
+            'activities'        => $activities,
+        ];
     }
 }

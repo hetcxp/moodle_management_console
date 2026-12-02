@@ -54,48 +54,13 @@ class course_backups extends external_api {
      * @return array
      */
     public static function list_server_backups(): array {
-        global $CFG, $USER;
-
         $syscontext = context_system::instance();
         self::validate_context($syscontext);
         require_capability('moodle/course:create', $syscontext);
 
         $results = [];
-        $directories = [];
-
-        // Isolated user upload directory.
-        $userdir = $CFG->dataroot . '/temp/backup/tool_management_console/' . (int)$USER->id;
-        if (is_dir($userdir)) {
-            $directories[] = realpath($userdir);
-        }
-
-        // Global or legacy dataroot/temp/backup only accessible to site admins.
-        if (has_capability('moodle/site:config', $syscontext)) {
-            $admindir = realpath($CFG->dataroot . '/temp/backup');
-            if ($admindir && is_dir($admindir) && !in_array($admindir, $directories, true)) {
-                $directories[] = $admindir;
-            }
-        }
-
-        foreach ($directories as $tempdir) {
-            if (!$tempdir || !is_dir($tempdir)) {
-                continue;
-            }
-            $files = scandir($tempdir);
-            foreach ($files as $file) {
-                if ($file === '.' || $file === '..' || is_dir($tempdir . '/' . $file)) {
-                    continue;
-                }
-                if (strtolower(pathinfo($file, PATHINFO_EXTENSION)) === 'mbz') {
-                    $filepath = $tempdir . '/' . $file;
-                    $results[] = [
-                        'name' => $file,
-                        'path' => $file,
-                        'size' => (int)filesize($filepath),
-                        'date' => (int)filemtime($filepath),
-                    ];
-                }
-            }
+        foreach (self::resolve_authorized_backup_directories($syscontext) as $tempdir) {
+            $results = array_merge($results, self::scan_backup_directory($tempdir));
         }
 
         usort($results, function ($a, $b) {
@@ -103,6 +68,88 @@ class course_backups extends external_api {
         });
 
         return $results;
+    }
+
+    /**
+     * Resolve authorized server directories containing .mbz backups.
+     *
+     * @param \context $syscontext
+     * @return array
+     */
+    private static function resolve_authorized_backup_directories(\context $syscontext): array {
+        global $CFG, $USER;
+
+        $directories = [];
+        $userdir = $CFG->dataroot . '/temp/backup/tool_management_console/' . (int)$USER->id;
+        if (is_dir($userdir)) {
+            $realuserdir = realpath($userdir);
+            if ($realuserdir) {
+                $directories[] = $realuserdir;
+            }
+        }
+
+        // Global or legacy dataroot/temp/backup only accessible to site admins.
+        if (!has_capability('moodle/site:config', $syscontext)) {
+            return $directories;
+        }
+
+        $admindir = realpath($CFG->dataroot . '/temp/backup');
+        if ($admindir && is_dir($admindir) && !in_array($admindir, $directories, true)) {
+            $directories[] = $admindir;
+        }
+
+        return $directories;
+    }
+
+    /**
+     * Scan a single directory for readable .mbz backup files.
+     *
+     * @param string $tempdir
+     * @return array
+     */
+    private static function scan_backup_directory(string $tempdir): array {
+        if (!$tempdir || !is_dir($tempdir)) {
+            return [];
+        }
+
+        $files = scandir($tempdir);
+        if (!is_array($files)) {
+            return [];
+        }
+
+        $items = [];
+        foreach ($files as $file) {
+            if (!self::is_mbz_backup_file($tempdir, $file)) {
+                continue;
+            }
+            $filepath = $tempdir . '/' . $file;
+            $items[] = [
+                'name' => $file,
+                'path' => $file,
+                'size' => (int)filesize($filepath),
+                'date' => (int)filemtime($filepath),
+            ];
+        }
+
+        return $items;
+    }
+
+    /**
+     * Determine whether a directory entry is a valid .mbz backup archive.
+     *
+     * @param string $tempdir
+     * @param string $file
+     * @return bool
+     */
+    private static function is_mbz_backup_file(string $tempdir, string $file): bool {
+        if ($file === '.' || $file === '..') {
+            return false;
+        }
+        if (is_dir($tempdir . '/' . $file)) {
+            return false;
+        }
+
+        return strtolower(pathinfo($file, PATHINFO_EXTENSION)) === 'mbz';
     }
 
     /**

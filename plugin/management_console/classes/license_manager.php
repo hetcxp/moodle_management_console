@@ -176,95 +176,162 @@ class license_manager {
     public static function verify_license(string $key): array {
         try {
             // 1. Format validation.
-            $key = trim($key);
-            if (strpos($key, 'TMC-') !== 0) {
+            $segments = self::parse_token_segments($key);
+            if ($segments === null) {
                 return self::empty_result('invalid_format');
             }
-            $stripped = substr($key, 4); // Remove 'TMC-' prefix.
-            $lastdot = strrpos($stripped, '.');
-            if ($lastdot === false) {
-                return self::empty_result('invalid_format');
-            }
-            $payloadb64 = substr($stripped, 0, $lastdot);
-            $sigb64 = substr($stripped, $lastdot + 1);
-            if ($payloadb64 === '' || $sigb64 === '') {
-                return self::empty_result('invalid_format');
-            }
+            [$payloadb64, $sigb64] = $segments;
 
             // 2. Base64Url decode.
             $payloadraw = sodium_base642bin($payloadb64, SODIUM_BASE64_VARIANT_URLSAFE_NO_PADDING);
             $sigraw = sodium_base642bin($sigb64, SODIUM_BASE64_VARIANT_URLSAFE_NO_PADDING);
 
             // 3. JSON decode + field validation.
-            $payload = json_decode($payloadraw, true, 512, JSON_THROW_ON_ERROR);
-            $required = ['key_id', 'license_id', 'site_id', 'issued_at', 'expires_at', 'client_name', 'tier'];
-            foreach ($required as $field) {
-                if (!array_key_exists($field, $payload)) {
-                    return self::empty_result('invalid_format');
-                }
-            }
-            // Type checks.
-            if (
-                !is_string($payload['key_id']) || !is_string($payload['license_id']) ||
-                !is_string($payload['site_id']) || !is_int($payload['issued_at']) ||
-                !is_int($payload['expires_at']) || !is_string($payload['client_name']) ||
-                !is_string($payload['tier'])
-            ) {
+            $payload = self::decode_and_validate_payload($payloadraw);
+            if ($payload === null) {
                 return self::empty_result('invalid_format');
             }
 
-            // 4. key_id lookup.
-            $keys = self::get_public_keys();
-            if (!array_key_exists($payload['key_id'], $keys)) {
-                return self::empty_result('invalid_format');
-            }
-            $pubkeyb64 = $keys[$payload['key_id']];
-            $pubkeyraw = sodium_base642bin($pubkeyb64, SODIUM_BASE64_VARIANT_URLSAFE_NO_PADDING);
-
-            // 5. Signature verification.
-            if (!sodium_crypto_sign_verify_detached($sigraw, $payloadraw, $pubkeyraw)) {
-                return self::empty_result('invalid_signature');
+            // 4-5. key_id lookup and signature verification.
+            $sigerror = self::verify_cryptographic_signature($payloadraw, $sigraw, $payload['key_id']);
+            if ($sigerror !== null) {
+                return self::empty_result($sigerror);
             }
 
-            // 6. Site ID binding.
-            if ($payload['site_id'] !== self::get_site_identifier()) {
-                return self::empty_result('site_mismatch');
-            }
-
-            $verifiedtime = self::get_verified_time();
-
-            // 7. issued_at sanity — must not be more than 5 min in the future.
-            if ($payload['issued_at'] > $verifiedtime + 300) {
-                return self::empty_result('invalid_format');
-            }
-
-            // 8. Expiry check.
-            if ($payload['expires_at'] <= $verifiedtime) {
-                return self::empty_result('expired');
-            }
-
-            // 9. Clock tampering.
-            if (self::detect_clock_tampering()) {
-                return self::empty_result('tampered');
+            // 6-9. Site binding, issued_at sanity, expiry and clock tampering.
+            [$claimerror, $verifiedtime] = self::evaluate_license_claims($payload);
+            if ($claimerror !== null) {
+                return self::empty_result($claimerror);
             }
 
             // 10. Success.
-            $daysleft = (int) ceil(($payload['expires_at'] - $verifiedtime) / 86400);
-            return [
-                'valid'       => true,
-                'status'      => 'active',
-                'expires_at'  => $payload['expires_at'],
-                'issued_at'   => $payload['issued_at'],
-                'days_left'   => max(0, $daysleft),
-                'client_name' => $payload['client_name'],
-                'tier'        => $payload['tier'],
-                'license_id'  => $payload['license_id'],
-                'key_id'      => $payload['key_id'],
-            ];
+            return self::build_active_result($payload, $verifiedtime);
         } catch (\Throwable $e) {
             // Never propagate user-input exceptions.
             return self::empty_result('invalid_format');
         }
+    }
+
+    /**
+     * Parse raw license key into Base64Url payload and signature segments.
+     *
+     * @param string $key Raw activation key.
+     * @return array|null Two-element list [payloadb64, sigb64] or null on invalid format.
+     */
+    private static function parse_token_segments(string $key): ?array {
+        $key = trim($key);
+        if (strpos($key, 'TMC-') !== 0) {
+            return null;
+        }
+        $stripped = substr($key, 4); // Remove 'TMC-' prefix.
+        $lastdot = strrpos($stripped, '.');
+        if ($lastdot === false) {
+            return null;
+        }
+        $payloadb64 = substr($stripped, 0, $lastdot);
+        $sigb64 = substr($stripped, $lastdot + 1);
+        if ($payloadb64 === '' || $sigb64 === '') {
+            return null;
+        }
+        return [$payloadb64, $sigb64];
+    }
+
+    /**
+     * Decode JSON payload and validate presence and types of all required fields.
+     *
+     * @param string $payloadraw Raw decoded JSON bytes.
+     * @return array|null Validated payload map or null if malformed.
+     */
+    private static function decode_and_validate_payload(string $payloadraw): ?array {
+        $payload = json_decode($payloadraw, true, 512, JSON_THROW_ON_ERROR);
+        if (!is_array($payload)) {
+            return null;
+        }
+        $schema = [
+            'key_id'      => 'is_string',
+            'license_id'  => 'is_string',
+            'site_id'     => 'is_string',
+            'issued_at'   => 'is_int',
+            'expires_at'  => 'is_int',
+            'client_name' => 'is_string',
+            'tier'        => 'is_string',
+        ];
+        foreach ($schema as $field => $validator) {
+            if (!array_key_exists($field, $payload) || !$validator($payload[$field])) {
+                return null;
+            }
+        }
+        return $payload;
+    }
+
+    /**
+     * Lookup public key by ID and verify the detached Ed25519 signature.
+     *
+     * @param string $payloadraw Raw JSON payload bytes.
+     * @param string $sigraw Raw binary signature bytes.
+     * @param string $keyid Key identifier from payload.
+     * @return string|null Error status string or null when signature is valid.
+     */
+    private static function verify_cryptographic_signature(string $payloadraw, string $sigraw, string $keyid): ?string {
+        $keys = self::get_public_keys();
+        if (!array_key_exists($keyid, $keys)) {
+            return 'invalid_format';
+        }
+        $pubkeyraw = sodium_base642bin($keys[$keyid], SODIUM_BASE64_VARIANT_URLSAFE_NO_PADDING);
+        if (!sodium_crypto_sign_verify_detached($sigraw, $payloadraw, $pubkeyraw)) {
+            return 'invalid_signature';
+        }
+        return null;
+    }
+
+    /**
+     * Evaluate site binding, temporal bounds, and clock tampering claims.
+     *
+     * @param array $payload Validated license payload.
+     * @return array Two-element list [error_status|null, verifiedtime].
+     */
+    private static function evaluate_license_claims(array $payload): array {
+        if ($payload['site_id'] !== self::get_site_identifier()) {
+            return ['site_mismatch', 0];
+        }
+
+        $verifiedtime = self::get_verified_time();
+
+        if ($payload['issued_at'] > $verifiedtime + 300) {
+            return ['invalid_format', $verifiedtime];
+        }
+
+        if ($payload['expires_at'] <= $verifiedtime) {
+            return ['expired', $verifiedtime];
+        }
+
+        if (self::detect_clock_tampering()) {
+            return ['tampered', $verifiedtime];
+        }
+
+        return [null, $verifiedtime];
+    }
+
+    /**
+     * Build the normalised active license result array.
+     *
+     * @param array $payload Validated license payload.
+     * @param int $verifiedtime Monotonic verified timestamp.
+     * @return array Normalised active result.
+     */
+    private static function build_active_result(array $payload, int $verifiedtime): array {
+        $daysleft = (int) ceil(($payload['expires_at'] - $verifiedtime) / 86400);
+        return [
+            'valid'       => true,
+            'status'      => 'active',
+            'expires_at'  => $payload['expires_at'],
+            'issued_at'   => $payload['issued_at'],
+            'days_left'   => max(0, $daysleft),
+            'client_name' => $payload['client_name'],
+            'tier'        => $payload['tier'],
+            'license_id'  => $payload['license_id'],
+            'key_id'      => $payload['key_id'],
+        ];
     }
 
     /**

@@ -45,22 +45,54 @@ class feedback_repository {
     public static function create(array $data): int {
         global $DB;
 
-        $record = (object)[
-            'userid'           => (int)($data['userid'] ?? 0),
-            'type'             => substr(clean_param($data['type'] ?? 'issue', PARAM_ALPHA), 0, 32),
-            'description'      => clean_text($data['description'] ?? '', FORMAT_PLAIN),
-            'admincomment'     => isset($data['admincomment']) ? clean_text($data['admincomment'], FORMAT_PLAIN) : null,
-            'pageurl'          => substr(clean_param($data['pageurl'] ?? '', PARAM_RAW_TRIMMED), 0, 255),
-            'useragent'        => substr(clean_param($data['useragent'] ?? '', PARAM_RAW_TRIMMED), 0, 255),
-            'resolution'       => substr(clean_param($data['resolution'] ?? '', PARAM_ALPHANUMEXT), 0, 32),
-            'screenshotfileid' => !empty($data['screenshotfileid']) ? (int)$data['screenshotfileid'] : null,
-            'status'           => substr(clean_param($data['status'] ?? 'new', PARAM_ALPHAEXT), 0, 20),
-            'assignedto'       => !empty($data['assignedto']) ? (int)$data['assignedto'] : null,
-            'timecreated'      => time(),
-            'timemodified'     => time(),
-        ];
-
+        $record = self::build_feedback_record($data);
         return (int)$DB->insert_record(self::TABLE, $record);
+    }
+
+    /**
+     * Build sanitized feedback record object ready for persistence.
+     *
+     * @param array $data Raw feedback payload.
+     * @return \stdClass Sanitized record object.
+     */
+    private static function build_feedback_record(array $data): \stdClass {
+        $now = time();
+
+        return (object)[
+            'userid'           => isset($data['userid']) ? (int)$data['userid'] : 0,
+            'type'             => self::sanitize_param_field($data, 'type', 'issue', PARAM_ALPHA, 32),
+            'description'      => clean_text(isset($data['description']) ? $data['description'] : '', FORMAT_PLAIN),
+            'admincomment'     => isset($data['admincomment']) ? clean_text($data['admincomment'], FORMAT_PLAIN) : null,
+            'pageurl'          => self::sanitize_param_field($data, 'pageurl', '', PARAM_RAW_TRIMMED, 255),
+            'useragent'        => self::sanitize_param_field($data, 'useragent', '', PARAM_RAW_TRIMMED, 255),
+            'resolution'       => self::sanitize_param_field($data, 'resolution', '', PARAM_ALPHANUMEXT, 32),
+            'screenshotfileid' => !empty($data['screenshotfileid']) ? (int)$data['screenshotfileid'] : null,
+            'status'           => self::sanitize_param_field($data, 'status', 'new', PARAM_ALPHAEXT, 20),
+            'assignedto'       => !empty($data['assignedto']) ? (int)$data['assignedto'] : null,
+            'timecreated'      => $now,
+            'timemodified'     => $now,
+        ];
+    }
+
+    /**
+     * Sanitize and truncate a string field using Moodle clean_param.
+     *
+     * @param array $data Input payload.
+     * @param string $key Field key.
+     * @param string $default Default value if missing.
+     * @param string $paramtype Moodle PARAM_* constant.
+     * @param int $maxlen Maximum field length.
+     * @return string Sanitized and truncated string.
+     */
+    private static function sanitize_param_field(
+        array $data,
+        string $key,
+        string $default,
+        string $paramtype,
+        int $maxlen
+    ): string {
+        $raw = isset($data[$key]) ? $data[$key] : $default;
+        return substr(clean_param($raw, $paramtype), 0, $maxlen);
     }
 
     /**

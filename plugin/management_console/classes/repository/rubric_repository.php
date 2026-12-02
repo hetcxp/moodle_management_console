@@ -409,7 +409,7 @@ class rubric_repository {
     }
 
     /**
-     * Update an existing site-wide shared rubric template.
+     * Modify an existing site-wide shared rubric template.
      *
      * @param int $templateid Template definition ID.
      * @param string $name Rubric name.
@@ -492,38 +492,78 @@ class rubric_repository {
         $criteriadata = [];
         $critindex = 1;
         foreach ($parsedcriteria as $crit) {
-            $isexistingcrit = $preserveexistingids && !empty($crit['id'])
-                && is_numeric($crit['id']) && (int)$crit['id'] > 0;
-            $critkey = $isexistingcrit ? (int)$crit['id'] : ('NEWID' . $critindex++);
-            $levelsdata = [];
-            $lvlindex = 1;
-
-            $rawlevels = $crit['levels'] ?? [];
-            if (empty($rawlevels)) {
-                $rawlevels = [
-                    ['score' => 0, 'definition' => 'No cumple'],
-                    ['score' => 10, 'definition' => 'Cumple'],
-                ];
+            $existingid = self::resolve_existing_item_id($crit, $preserveexistingids);
+            if ($existingid > 0) {
+                $critkey = $existingid;
+            } else {
+                $critkey = 'NEWID' . $critindex++;
             }
-
-            foreach ($rawlevels as $lvl) {
-                $isexistinglvl = $preserveexistingids && !empty($lvl['id'])
-                    && is_numeric($lvl['id']) && (int)$lvl['id'] > 0;
-                $lvlkey = $isexistinglvl ? (int)$lvl['id'] : ('NEWID' . ($critindex * 100 + $lvlindex++));
-                $levelsdata[$lvlkey] = [
-                    'score'            => (float)($lvl['score'] ?? 0),
-                    'definition'       => (string)($lvl['definition'] ?? ''),
-                    'definitionformat' => FORMAT_HTML,
-                ];
-            }
-
-            $criteriadata[$critkey] = [
-                'sortorder'         => (int)($crit['sortorder'] ?? ($critindex - 1)),
-                'description'       => (string)($crit['description'] ?? ''),
-                'descriptionformat' => FORMAT_HTML,
-                'levels'            => $levelsdata,
-            ];
+            $criteriadata[$critkey] = self::build_criterion_entry($crit, $critindex, $preserveexistingids);
         }
         return $criteriadata;
+    }
+
+    /**
+     * Resolve an existing positive numeric ID when preserving IDs, or 0 for new items.
+     *
+     * @param array $item Criterion or level payload.
+     * @param bool $preserveexistingids Whether to keep existing numeric IDs.
+     * @return int Existing positive ID or 0.
+     */
+    private static function resolve_existing_item_id(array $item, bool $preserveexistingids): int {
+        if (!$preserveexistingids || empty($item['id']) || !is_numeric($item['id'])) {
+            return 0;
+        }
+        $id = (int)$item['id'];
+        return $id > 0 ? $id : 0;
+    }
+
+    /**
+     * Build a single formatted criterion entry with its levels.
+     *
+     * @param array $crit Raw criterion payload.
+     * @param int $critindex Current criterion index counter.
+     * @param bool $preserveexistingids Whether to keep existing numeric IDs.
+     * @return array Formatted criterion data.
+     */
+    private static function build_criterion_entry(array $crit, int $critindex, bool $preserveexistingids): array {
+        return [
+            'sortorder'         => isset($crit['sortorder']) ? (int)$crit['sortorder'] : ($critindex - 1),
+            'description'       => isset($crit['description']) ? (string)$crit['description'] : '',
+            'descriptionformat' => FORMAT_HTML,
+            'levels'            => self::format_criterion_levels($crit, $critindex, $preserveexistingids),
+        ];
+    }
+
+    /**
+     * Format the levels array for a single rubric criterion.
+     *
+     * @param array $crit Raw criterion payload.
+     * @param int $critindex Current criterion index counter.
+     * @param bool $preserveexistingids Whether to keep existing numeric IDs.
+     * @return array Formatted levels indexed by level key.
+     */
+    private static function format_criterion_levels(array $crit, int $critindex, bool $preserveexistingids): array {
+        $rawlevels = !empty($crit['levels']) ? $crit['levels'] : [
+            ['score' => 0, 'definition' => 'No cumple'],
+            ['score' => 10, 'definition' => 'Cumple'],
+        ];
+
+        $levelsdata = [];
+        $lvlindex = 1;
+        foreach ($rawlevels as $lvl) {
+            $existingid = self::resolve_existing_item_id($lvl, $preserveexistingids);
+            if ($existingid > 0) {
+                $lvlkey = $existingid;
+            } else {
+                $lvlkey = 'NEWID' . ($critindex * 100 + $lvlindex++);
+            }
+            $levelsdata[$lvlkey] = [
+                'score'            => isset($lvl['score']) ? (float)$lvl['score'] : 0.0,
+                'definition'       => isset($lvl['definition']) ? (string)$lvl['definition'] : '',
+                'definitionformat' => FORMAT_HTML,
+            ];
+        }
+        return $levelsdata;
     }
 }

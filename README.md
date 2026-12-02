@@ -1,6 +1,6 @@
 # 🚀 Moodle Management Console (Consola de Administración)
 
-[![Version](https://img.shields.io/badge/version-1.3.13-blue.svg)](package.json)
+[![Version](https://img.shields.io/badge/version-1.3.14-blue.svg)](package.json)
 [![Moodle](https://img.shields.io/badge/moodle-4.5%2B%20LTS-orange.svg)](plugin/management_console/version.php)
 [![PHP](https://img.shields.io/badge/php-8.1%20%7C%208.2%20%7C%208.3-777bb4.svg)](plugin/management_console/version.php)
 [![Tests](https://img.shields.io/badge/tests-420%20passed%20(79%20suites)-brightgreen.svg)](src/__tests__)
@@ -91,7 +91,7 @@ moodle_management_console/
 │       ├── phpunit.xml       # Configuración de pruebas PHPUnit
 │       └── tests/            # Pruebas PHPUnit (incluye license_manager_test.php)
 ├── scripts/                  # Scripts de utilidades, sincronización LTS y pruebas headless
-├── package.json              # Dependencias y scripts del frontend (v1.3.13)
+├── package.json              # Dependencias y scripts del frontend (v1.3.14)
 └── vite.config.js            # Configuración de compilación de Vite
 ```
 

@@ -205,22 +205,41 @@ class learning_path_repository {
     }
 
     /**
+     * Normaliza parámetros de paginación y búsqueda para listados de cursos.
+     *
+     * @param array $params Parámetros de búsqueda y paginación.
+     * @return array Lista [$search, $page, $perpage].
+     */
+    private static function normalize_list_params(array $params): array {
+        $search = '';
+        if (isset($params['search'])) {
+            $search = trim((string)$params['search']);
+        }
+        $page = 0;
+        if (isset($params['page'])) {
+            $page = (int)$params['page'];
+        }
+        $perpage = 20;
+        if (isset($params['perpage'])) {
+            $perpage = (int)$params['perpage'];
+        }
+
+        return [$search, $page, $perpage];
+    }
+
+    /**
      * Lista los cursos contenedor en la categoría de rutas con métricas.
      *
      * @param array $params Parámetros de búsqueda, orden y paginación.
      * @return array Lista de stdClass con las rutas.
      */
     public static function get_learning_paths(array $params): array {
-        global $DB;
-
         $lpcategoryid = self::get_lp_category_id(false);
         if (!$lpcategoryid) {
             return [];
         }
 
-        $page = isset($params['page']) ? (int)$params['page'] : 0;
-        $perpage = isset($params['perpage']) ? (int)$params['perpage'] : 20;
-        $search = trim($params['search'] ?? '');
+        [$search, $page, $perpage] = self::normalize_list_params($params);
 
         $where = "c.category = :lpcategory AND c.id <> 1";
         $sqlparams = ['lpcategory' => $lpcategoryid];
@@ -267,21 +286,29 @@ class learning_path_repository {
         $limitfrom = $page * $perpage;
         $records = self::fetch_paginated_records($sql, $sqlparams, $limitfrom, $perpage);
 
+        return self::map_learning_path_records($records);
+    }
+
+    /**
+     * Mapea los registros SQL de rutas de aprendizaje a objetos stdClass tipados.
+     *
+     * @param array $records Registros obtenidos desde BD.
+     * @return array Lista de stdClass con métricas de ruta.
+     */
+    private static function map_learning_path_records(array $records): array {
         $result = [];
-        if ($records) {
-            foreach ($records as $r) {
-                $result[] = (object)[
-                    'id'              => (int)$r->id,
-                    'fullname'        => $r->fullname,
-                    'shortname'       => $r->shortname,
-                    'visible'         => (int)$r->visible,
-                    'startdate'       => (int)$r->startdate,
-                    'timecreated'     => (int)$r->timecreated,
-                    'subcourse_count' => (int)$r->subcourse_count,
-                    'enrolled_count'  => (int)$r->enrolled_count,
-                    'cohort_count'    => (int)$r->cohort_count,
-                ];
-            }
+        foreach ($records as $r) {
+            $result[] = (object)[
+                'id'              => (int)$r->id,
+                'fullname'        => $r->fullname,
+                'shortname'       => $r->shortname,
+                'visible'         => (int)$r->visible,
+                'startdate'       => (int)$r->startdate,
+                'timecreated'     => (int)$r->timecreated,
+                'subcourse_count' => (int)$r->subcourse_count,
+                'enrolled_count'  => (int)$r->enrolled_count,
+                'cohort_count'    => (int)$r->cohort_count,
+            ];
         }
 
         return $result;
@@ -291,16 +318,10 @@ class learning_path_repository {
      * Obtiene el detalle de una ruta de aprendizaje (secciones, subcursos, disponibilidades, cohortes).
      *
      * @param int $courseid ID del curso contenedor.
-     * @return stdClass Detalle de la ruta.
-     * @throws moodle_exception Si el curso no existe o no pertenece a la categoría LP.
-     */
-    /**
-     * Obtiene el detalle de una ruta de aprendizaje por ID de curso contenedor.
-     *
-     * @param int $courseid ID del curso contenedor.
      * @param int $limitfrom Offset para paginación de usuarios.
      * @param int $limitnum Límite de usuarios (máx 500, default 100).
      * @return stdClass Detalle de la ruta.
+     * @throws moodle_exception Si el curso no existe o no pertenece a la categoría LP.
      */
     public static function get_learning_path_detail(int $courseid, int $limitfrom = 0, int $limitnum = 100): stdClass {
         global $DB;
@@ -312,9 +333,86 @@ class learning_path_repository {
             throw new moodle_exception('invalidcourseid', 'error');
         }
 
+        [$sections, $hassequentialrules] = self::fetch_lp_sections($courseid);
+        $cohorts = course_enrolment_repository::get_learning_path_cohorts($courseid);
+        $progressmatrix = self::build_progress_matrix($courseid, $sections);
+
+        // Usuarios matriculados en la ruta con límite y offset (TD-DATA-001 / TD-PERF-001).
+        $enrolledusers = course_enrolment_repository::get_learning_path_enrolled_users($courseid, $limitfrom, $limitnum);
+
+        $detail = new stdClass();
+        $detail->id = (int)$course->id;
+        $detail->fullname = $course->fullname;
+        $detail->shortname = $course->shortname;
+        $detail->visible = (int)$course->visible;
+        $detail->startdate = (int)$course->startdate;
+        $detail->enddate = (int)$course->enddate;
+        $detail->summary = $course->summary;
+        $detail->sections = $sections;
+        $detail->enforce_sequence = $hassequentialrules;
+        $detail->cohorts = $cohorts;
+        $detail->users = $enrolledusers;
+        $detail->progress_matrix = $progressmatrix;
+
+        return $detail;
+    }
+
+    /**
+     * Determina si un JSON de disponibilidad Moodle define condiciones secuenciales.
+     *
+     * @param ?string $availability Cadena JSON de disponibilidad o null.
+     * @return bool True si contiene condiciones configuradas.
+     */
+    private static function has_sequential_availability(?string $availability): bool {
+        if (empty($availability)) {
+            return false;
+        }
+        $decoded = json_decode($availability, true);
+        return !empty($decoded['c']);
+    }
+
+    /**
+     * Convierte un valor escalar opcional a entero o null si está vacío.
+     *
+     * @param mixed $value Valor de columna opcional.
+     * @return ?int Entero positivo o null.
+     */
+    private static function optional_int($value): ?int {
+        return $value ? (int)$value : null;
+    }
+
+    /**
+     * Formatea una fila de sección y subcurso de la ruta de aprendizaje.
+     *
+     * @param stdClass $sec Registro combinado de sección y subcurso.
+     * @param bool $hasrule Indica si la sección posee regla secuencial.
+     * @return array Estructura asociativa de sección.
+     */
+    private static function format_lp_section(stdClass $sec, bool $hasrule): array {
+        return [
+            'section'             => (int)$sec->section,
+            'section_id'          => (int)$sec->sectionid,
+            'section_name'        => isset($sec->sectionname) ? $sec->sectionname : '',
+            'cm_id'               => self::optional_int($sec->cmid),
+            'subcourse_id'        => self::optional_int($sec->subcourseid),
+            'subcourse_course_id' => self::optional_int($sec->subcourse_course_id),
+            'subcourse_fullname'  => isset($sec->subcourse_fullname) ? $sec->subcourse_fullname : null,
+            'subcourse_shortname' => isset($sec->subcourse_shortname) ? $sec->subcourse_shortname : null,
+            'availability'        => $sec->availability,
+            'has_sequential_rule' => $hasrule,
+        ];
+    }
+
+    /**
+     * Obtiene y formatea las secciones y módulos subcourse de una ruta de aprendizaje.
+     *
+     * @param int $courseid ID del curso contenedor.
+     * @return array Tupla [$sections, $hassequentialrules].
+     */
+    private static function fetch_lp_sections(int $courseid): array {
+        global $DB;
         $submoduleid = self::get_cached_module_id('subcourse');
 
-        // Secciones y módulos asociados.
         $sqlsections = "
             SELECT cs.id AS sectionid, cs.section, cs.name AS sectionname, cs.summary,
                    cm.id AS cmid, cm.availability, cm.completion,
@@ -336,38 +434,27 @@ class learning_path_repository {
 
         $sections = [];
         $hassequentialrules = false;
-
-        if ($sectionrecords) {
-            foreach ($sectionrecords as $sec) {
-                $avail = $sec->availability;
-                $hasrule = false;
-                if (!empty($avail)) {
-                    $decoded = json_decode($avail, true);
-                    if (!empty($decoded['c'])) {
-                        $hasrule = true;
-                        $hassequentialrules = true;
-                    }
-                }
-
-                $sections[] = [
-                    'section'              => (int)$sec->section,
-                    'section_id'           => (int)$sec->sectionid,
-                    'section_name'         => $sec->sectionname ?? '',
-                    'cm_id'                => $sec->cmid ? (int)$sec->cmid : null,
-                    'subcourse_id'         => $sec->subcourseid ? (int)$sec->subcourseid : null,
-                    'subcourse_course_id'  => $sec->subcourse_course_id ? (int)$sec->subcourse_course_id : null,
-                    'subcourse_fullname'   => $sec->subcourse_fullname ?? null,
-                    'subcourse_shortname'  => $sec->subcourse_shortname ?? null,
-                    'availability'         => $avail,
-                    'has_sequential_rule'  => $hasrule,
-                ];
+        foreach ($sectionrecords as $sec) {
+            $hasrule = self::has_sequential_availability($sec->availability);
+            if ($hasrule) {
+                $hassequentialrules = true;
             }
+            $sections[] = self::format_lp_section($sec, $hasrule);
         }
 
-        // Cohortes asignadas al contenedor (acotado a 100).
-        $cohorts = course_enrolment_repository::get_learning_path_cohorts($courseid);
+        return [$sections, $hassequentialrules];
+    }
 
-        // Matriz de progreso.
+    /**
+     * Construye la matriz de progreso por usuario y módulos de la ruta.
+     *
+     * @param int $courseid ID del curso contenedor.
+     * @param array $sections Secciones ya formateadas.
+     * @return array Matriz de progreso por usuario.
+     */
+    private static function build_progress_matrix(int $courseid, array $sections): array {
+        global $DB;
+
         $sqlusers = "
             SELECT DISTINCT u.id, u.firstname, u.lastname, u.email
               FROM {enrol} e
@@ -378,67 +465,82 @@ class learning_path_repository {
              LIMIT 100
         ";
         $users = $DB->get_records_sql($sqlusers, ['courseid' => $courseid]);
+        if (empty($users)) {
+            return [];
+        }
 
         $cmids = array_filter(array_column($sections, 'cm_id'));
-        $completions = [];
-        if (!empty($cmids) && !empty($users)) {
-            [$incms, $cmparams] = $DB->get_in_or_equal($cmids, SQL_PARAMS_NAMED, 'cm');
-            [$inusers, $userparams] = $DB->get_in_or_equal(array_keys($users), SQL_PARAMS_NAMED, 'usr');
-            $compparams = array_merge($cmparams, $userparams);
-
-            $sqlcomp = "
-                SELECT cmc.id, cmc.coursemoduleid, cmc.userid, cmc.completionstate
-                  FROM {course_modules_completion} cmc
-                 WHERE cmc.coursemoduleid $incms AND cmc.userid $inusers
-            ";
-            $comprecords = $DB->get_records_sql($sqlcomp, $compparams);
-            if ($comprecords) {
-                foreach ($comprecords as $cr) {
-                    $completions[$cr->userid][$cr->coursemoduleid] = (int)$cr->completionstate;
-                }
-            }
-        }
+        $completions = self::fetch_course_module_completions($cmids, array_keys($users));
 
         $progressmatrix = [];
-        if ($users) {
-            foreach ($users as $u) {
-                $userprogress = [
-                    'user_id'   => (int)$u->id,
-                    'fullname'  => $u->firstname . ' ' . $u->lastname,
-                    'email'     => $u->email,
-                    'modules'   => [],
-                ];
-                foreach ($sections as $s) {
-                    if ($s['cm_id']) {
-                        $state = $completions[$u->id][$s['cm_id']] ?? 0;
-                        $userprogress['modules'][] = [
-                            'cm_id'           => $s['cm_id'],
-                            'completionstate' => $state,
-                        ];
-                    }
-                }
-                $progressmatrix[] = $userprogress;
-            }
+        foreach ($users as $u) {
+            $progressmatrix[] = self::format_user_progress($u, $sections, $completions);
         }
 
-        // Usuarios matriculados en la ruta con límite y offset (TD-DATA-001 / TD-PERF-001).
-        $enrolledusers = course_enrolment_repository::get_learning_path_enrolled_users($courseid, $limitfrom, $limitnum);
+        return $progressmatrix;
+    }
 
-        $detail = new stdClass();
-        $detail->id = (int)$course->id;
-        $detail->fullname = $course->fullname;
-        $detail->shortname = $course->shortname;
-        $detail->visible = (int)$course->visible;
-        $detail->startdate = (int)$course->startdate;
-        $detail->enddate = (int)$course->enddate;
-        $detail->summary = $course->summary;
-        $detail->sections = $sections;
-        $detail->enforce_sequence = $hassequentialrules;
-        $detail->cohorts = $cohorts;
-        $detail->users = $enrolledusers;
-        $detail->progress_matrix = $progressmatrix;
+    /**
+     * Obtiene el mapa de estados de finalización por usuario y coursemoduleid.
+     *
+     * @param array $cmids IDs de módulos del curso.
+     * @param array $userids IDs de usuarios.
+     * @return array Mapa [userid => [cmid => completionstate]].
+     */
+    private static function fetch_course_module_completions(array $cmids, array $userids): array {
+        global $DB;
+        if (empty($cmids) || empty($userids)) {
+            return [];
+        }
 
-        return $detail;
+        [$incms, $cmparams] = $DB->get_in_or_equal($cmids, SQL_PARAMS_NAMED, 'cm');
+        [$inusers, $userparams] = $DB->get_in_or_equal($userids, SQL_PARAMS_NAMED, 'usr');
+        $compparams = array_merge($cmparams, $userparams);
+
+        $sqlcomp = "
+            SELECT cmc.id, cmc.coursemoduleid, cmc.userid, cmc.completionstate
+              FROM {course_modules_completion} cmc
+             WHERE cmc.coursemoduleid $incms AND cmc.userid $inusers
+        ";
+        $comprecords = $DB->get_records_sql($sqlcomp, $compparams);
+        $completions = [];
+        foreach ($comprecords as $cr) {
+            $completions[$cr->userid][$cr->coursemoduleid] = (int)$cr->completionstate;
+        }
+
+        return $completions;
+    }
+
+    /**
+     * Formatea la fila de progreso de un usuario en las secciones de la ruta.
+     *
+     * @param stdClass $user Registro de usuario.
+     * @param array $sections Secciones de la ruta.
+     * @param array $completions Mapa de estados de finalización.
+     * @return array Entrada de matriz de progreso para el usuario.
+     */
+    private static function format_user_progress(stdClass $user, array $sections, array $completions): array {
+        $modules = [];
+        foreach ($sections as $s) {
+            if (!$s['cm_id']) {
+                continue;
+            }
+            $state = 0;
+            if (isset($completions[$user->id][$s['cm_id']])) {
+                $state = $completions[$user->id][$s['cm_id']];
+            }
+            $modules[] = [
+                'cm_id'           => $s['cm_id'],
+                'completionstate' => $state,
+            ];
+        }
+
+        return [
+            'user_id'  => (int)$user->id,
+            'fullname' => $user->firstname . ' ' . $user->lastname,
+            'email'    => $user->email,
+            'modules'  => $modules,
+        ];
     }
 
     /**
@@ -520,7 +622,7 @@ class learning_path_repository {
      * @param bool $enforcesequence Si true, inyecta regla availability JSON secuencial.
      */
     public static function update_structure(int $courseid, array $subcourseids, bool $enforcesequence): void {
-        global $DB, $CFG;
+        global $CFG;
 
         if (file_exists($CFG->dirroot . '/mod/subcourse/lib.php')) {
             require_once($CFG->dirroot . '/mod/subcourse/lib.php');
@@ -530,108 +632,198 @@ class learning_path_repository {
         $total = count($subcourseids);
         self::sync_numsections($courseid, max(1, $total));
 
-        // Obtener o crear secciones necesarias.
         $previouscmid = null;
         for ($i = 0; $i < $total; $i++) {
-            $sectionnum = $i + 1;
-            $refcourseid = (int)$subcourseids[$i];
-
-            // 1. Obtener o crear section.
-            $section = $DB->get_record('course_sections', ['course' => $courseid, 'section' => $sectionnum]);
-            if (!$section) {
-                $newsec = new stdClass();
-                $newsec->course = $courseid;
-                $newsec->section = $sectionnum;
-                $newsec->name = 'Paso ' . $sectionnum;
-                $newsec->summary = '';
-                $newsec->summaryformat = FORMAT_HTML;
-                $newsec->visible = 1;
-                $newsec->sequence = '';
-                $newsec->timemodified = time();
-                $sectionid = (int)$DB->insert_record('course_sections', $newsec);
-            } else {
-                $sectionid = (int)$section->id;
-            }
-
-            // 2. Obtener o crear subcourse instance.
-            $refcourse = $DB->get_record('course', ['id' => $refcourseid]);
-            $subcname = $refcourse ? $refcourse->fullname : ('Subcurso ' . $refcourseid);
-
-            $cm = $DB->get_record('course_modules', [
-                'course'  => $courseid,
-                'section' => $sectionid,
-                'module'  => $submoduleid,
-                'deletioninprogress' => 0,
-            ]);
-
-            if ($cm) {
-                $cmid = (int)$cm->id;
-                // Actualizar instancia subcourse.
-                $subcourse = $DB->get_record('subcourse', ['id' => $cm->instance]);
-                if ($subcourse) {
-                    $subcourse->refcourse = $refcourseid;
-                    $subcourse->name = $subcname;
-                    $subcourse->completioncourse = 1;
-                    $subcourse->timemodified = time();
-                    $DB->update_record('subcourse', $subcourse);
-                }
-            } else {
-                $subcourse = new stdClass();
-                $subcourse->course = $courseid;
-                $subcourse->name = $subcname;
-                $subcourse->refcourse = $refcourseid;
-                $subcourse->intro = '';
-                $subcourse->introformat = FORMAT_HTML;
-                $subcourse->completioncourse = 1;
-                $subcourse->timecreated = time();
-                $subcourse->timemodified = time();
-                $subcourseid = (int)$DB->insert_record('subcourse', $subcourse);
-
-                $newcm = new stdClass();
-                $newcm->course = $courseid;
-                $newcm->module = $submoduleid;
-                $newcm->instance = $subcourseid;
-                $newcm->section = $sectionid;
-                $newcm->visible = 1;
-                $newcm->completion = 2; // Track completion when conditions met.
-                $newcm->completionview = 0;
-                $newcm->added = time();
-                $cmid = (int)$DB->insert_record('course_modules', $newcm);
-            }
-
-            // Actualizar grade item del subcurso si la función existe.
-            if (function_exists('subcourse_grade_item_update')) {
-                $screcord = $DB->get_record('subcourse', ['id' => $cm ? $cm->instance : $subcourseid]);
-                if ($screcord) {
-                    subcourse_grade_item_update($screcord);
-                }
-            }
-
-            // Sincronizar campo sequence en course_sections para renderizado nativo en Moodle.
-            $DB->set_field('course_sections', 'sequence', (string)$cmid, ['id' => $sectionid]);
-
-            // 3. Availability rules.
-            if ($enforcesequence && $previouscmid !== null) {
-                $availability = json_encode([
-                    'op'    => '&',
-                    'c'     => [
-                        [
-                            'type' => 'completion',
-                            'cm'   => (int)$previouscmid,
-                            'e'    => 1,
-                        ],
-                    ],
-                    'showc' => [true],
-                ]);
-                $DB->set_field('course_modules', 'availability', $availability, ['id' => $cmid]);
-            } else {
-                $DB->set_field('course_modules', 'availability', null, ['id' => $cmid]);
-            }
-
+            $sectionid = self::ensure_lp_section($courseid, $i + 1);
+            $cmid = self::sync_subcourse_module($courseid, $sectionid, $submoduleid, (int)$subcourseids[$i]);
+            self::sync_section_availability($cmid, $enforcesequence, $previouscmid);
             $previouscmid = $cmid;
         }
 
-        // Eliminar módulos sobrantes y limpiar secuencias en secciones mayores a $total.
+        self::cleanup_excess_sections($courseid, $total);
+
+        if (function_exists('rebuild_course_cache')) {
+            rebuild_course_cache($courseid, true);
+        }
+    }
+
+    /**
+     * Obtiene o crea una sección numerada del curso contenedor.
+     *
+     * @param int $courseid ID del curso contenedor.
+     * @param int $sectionnum Número de sección.
+     * @return int ID de la sección.
+     */
+    private static function ensure_lp_section(int $courseid, int $sectionnum): int {
+        global $DB;
+        $section = $DB->get_record('course_sections', ['course' => $courseid, 'section' => $sectionnum]);
+        if ($section) {
+            return (int)$section->id;
+        }
+
+        $newsec = new stdClass();
+        $newsec->course = $courseid;
+        $newsec->section = $sectionnum;
+        $newsec->name = 'Paso ' . $sectionnum;
+        $newsec->summary = '';
+        $newsec->summaryformat = FORMAT_HTML;
+        $newsec->visible = 1;
+        $newsec->sequence = '';
+        $newsec->timemodified = time();
+
+        return (int)$DB->insert_record('course_sections', $newsec);
+    }
+
+    /**
+     * Sincroniza la instancia mod_subcourse y su course_module en una sección.
+     *
+     * @param int $courseid ID del curso contenedor.
+     * @param int $sectionid ID de la sección.
+     * @param int $submoduleid ID del módulo subcourse.
+     * @param int $refcourseid ID del curso hijo referenciado.
+     * @return int ID del course_module sincronizado.
+     */
+    private static function sync_subcourse_module(
+        int $courseid,
+        int $sectionid,
+        int $submoduleid,
+        int $refcourseid
+    ): int {
+        global $DB;
+        $refcourse = $DB->get_record('course', ['id' => $refcourseid]);
+        $subcname = $refcourse ? $refcourse->fullname : ('Subcurso ' . $refcourseid);
+
+        $cm = $DB->get_record('course_modules', [
+            'course'  => $courseid,
+            'section' => $sectionid,
+            'module'  => $submoduleid,
+            'deletioninprogress' => 0,
+        ]);
+
+        if ($cm) {
+            $cmid = (int)$cm->id;
+            $subcourseid = (int)$cm->instance;
+            self::update_existing_subcourse($subcourseid, $refcourseid, $subcname);
+        } else {
+            [$cmid, $subcourseid] = self::create_subcourse_module(
+                $courseid,
+                $sectionid,
+                $submoduleid,
+                $refcourseid,
+                $subcname
+            );
+        }
+
+        if (function_exists('subcourse_grade_item_update')) {
+            $screcord = $DB->get_record('subcourse', ['id' => $subcourseid]);
+            if ($screcord) {
+                subcourse_grade_item_update($screcord);
+            }
+        }
+
+        // Sincronizar campo sequence en course_sections para renderizado nativo en Moodle.
+        $DB->set_field('course_sections', 'sequence', (string)$cmid, ['id' => $sectionid]);
+
+        return $cmid;
+    }
+
+    /**
+     * Actualiza una instancia existente de mod_subcourse.
+     *
+     * @param int $instanceid ID de la instancia subcourse.
+     * @param int $refcourseid ID del curso hijo referenciado.
+     * @param string $subcname Nombre de la instancia.
+     */
+    private static function update_existing_subcourse(int $instanceid, int $refcourseid, string $subcname): void {
+        global $DB;
+        $subcourse = $DB->get_record('subcourse', ['id' => $instanceid]);
+        if ($subcourse) {
+            $subcourse->refcourse = $refcourseid;
+            $subcourse->name = $subcname;
+            $subcourse->completioncourse = 1;
+            $subcourse->timemodified = time();
+            $DB->update_record('subcourse', $subcourse);
+        }
+    }
+
+    /**
+     * Crea una nueva instancia mod_subcourse y su registro en course_modules.
+     *
+     * @param int $courseid ID del curso contenedor.
+     * @param int $sectionid ID de la sección.
+     * @param int $submoduleid ID del módulo subcourse.
+     * @param int $refcourseid ID del curso hijo referenciado.
+     * @param string $subcname Nombre de la instancia.
+     * @return array Tupla [$cmid, $subcourseid].
+     */
+    private static function create_subcourse_module(
+        int $courseid,
+        int $sectionid,
+        int $submoduleid,
+        int $refcourseid,
+        string $subcname
+    ): array {
+        global $DB;
+        $subcourse = new stdClass();
+        $subcourse->course = $courseid;
+        $subcourse->name = $subcname;
+        $subcourse->refcourse = $refcourseid;
+        $subcourse->intro = '';
+        $subcourse->introformat = FORMAT_HTML;
+        $subcourse->completioncourse = 1;
+        $subcourse->timecreated = time();
+        $subcourse->timemodified = time();
+        $subcourseid = (int)$DB->insert_record('subcourse', $subcourse);
+
+        $newcm = new stdClass();
+        $newcm->course = $courseid;
+        $newcm->module = $submoduleid;
+        $newcm->instance = $subcourseid;
+        $newcm->section = $sectionid;
+        $newcm->visible = 1;
+        $newcm->completion = 2; // Track completion when conditions met.
+        $newcm->completionview = 0;
+        $newcm->added = time();
+        $cmid = (int)$DB->insert_record('course_modules', $newcm);
+
+        return [$cmid, $subcourseid];
+    }
+
+    /**
+     * Actualiza la regla JSON de disponibilidad secuencial de un módulo.
+     *
+     * @param int $cmid ID del course_module.
+     * @param bool $enforcesequence Indica si se aplica prelación secuencial.
+     * @param ?int $previouscmid ID del módulo previo requerido.
+     */
+    private static function sync_section_availability(int $cmid, bool $enforcesequence, ?int $previouscmid): void {
+        global $DB;
+        if ($enforcesequence && $previouscmid !== null) {
+            $availability = json_encode([
+                'op'    => '&',
+                'c'     => [
+                    [
+                        'type' => 'completion',
+                        'cm'   => (int)$previouscmid,
+                        'e'    => 1,
+                    ],
+                ],
+                'showc' => [true],
+            ]);
+            $DB->set_field('course_modules', 'availability', $availability, ['id' => $cmid]);
+            return;
+        }
+        $DB->set_field('course_modules', 'availability', null, ['id' => $cmid]);
+    }
+
+    /**
+     * Marca para borrado módulos sobrantes y limpia secuencias en secciones superiores al total.
+     *
+     * @param int $courseid ID del curso contenedor.
+     * @param int $total Total de secciones activas en la ruta.
+     */
+    private static function cleanup_excess_sections(int $courseid, int $total): void {
+        global $DB;
         $sqlexcess = "
             SELECT cm.id
               FROM {course_modules} cm
@@ -639,24 +831,16 @@ class learning_path_repository {
              WHERE cm.course = :courseid AND cs.section > :totalsec
         ";
         $excesscms = $DB->get_records_sql($sqlexcess, ['courseid' => $courseid, 'totalsec' => $total]);
-        if ($excesscms) {
-            foreach ($excesscms as $ecm) {
-                $DB->set_field('course_modules', 'deletioninprogress', 1, ['id' => $ecm->id]);
-            }
+        foreach ($excesscms as $ecm) {
+            $DB->set_field('course_modules', 'deletioninprogress', 1, ['id' => $ecm->id]);
         }
 
         $excesssections = $DB->get_records_select('course_sections', 'course = :courseid AND section > :totalsec', [
             'courseid' => $courseid,
             'totalsec' => $total,
         ]);
-        if ($excesssections) {
-            foreach ($excesssections as $esec) {
-                $DB->set_field('course_sections', 'sequence', '', ['id' => $esec->id]);
-            }
-        }
-
-        if (function_exists('rebuild_course_cache')) {
-            rebuild_course_cache($courseid, true);
+        foreach ($excesssections as $esec) {
+            $DB->set_field('course_sections', 'sequence', '', ['id' => $esec->id]);
         }
     }
 
@@ -729,9 +913,7 @@ class learning_path_repository {
     public static function search_available_courses(array $params, int $lpcategoryid, array $excludeids = []): array {
         global $DB;
 
-        $search = trim($params['search'] ?? '');
-        $page = isset($params['page']) ? (int)$params['page'] : 0;
-        $perpage = isset($params['perpage']) ? (int)$params['perpage'] : 20;
+        [$search, $page, $perpage] = self::normalize_list_params($params);
 
         $where = "c.id <> 1 AND c.category <> :lpcat";
         $sqlparams = ['lpcat' => $lpcategoryid];
@@ -756,20 +938,7 @@ class learning_path_repository {
 
         $limitfrom = $page * $perpage;
         $records = self::fetch_paginated_records($sql, $sqlparams, $limitfrom, $perpage);
-
-        $items = [];
-        if ($records) {
-            foreach ($records as $r) {
-                $items[] = [
-                    'id'           => (int)$r->id,
-                    'fullname'     => $r->fullname,
-                    'shortname'    => $r->shortname,
-                    'visible'      => (int)$r->visible,
-                    'categoryname' => $r->categoryname,
-                ];
-            }
-        }
-
+        $items = self::map_available_course_records($records);
         $total = $DB->count_records_sql("SELECT COUNT(c.id) FROM {course} c WHERE $where", $sqlparams);
 
         return [
@@ -778,6 +947,27 @@ class learning_path_repository {
             'page'  => $page,
             'perpage' => $perpage,
         ];
+    }
+
+    /**
+     * Mapea registros SQL de cursos disponibles al formato esperado por el catálogo.
+     *
+     * @param array $records Registros obtenidos desde BD.
+     * @return array Lista de arreglos asociativos de cursos.
+     */
+    private static function map_available_course_records(array $records): array {
+        $items = [];
+        foreach ($records as $r) {
+            $items[] = [
+                'id'           => (int)$r->id,
+                'fullname'     => $r->fullname,
+                'shortname'    => $r->shortname,
+                'visible'      => (int)$r->visible,
+                'categoryname' => $r->categoryname,
+            ];
+        }
+
+        return $items;
     }
 
     /**

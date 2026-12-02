@@ -44,30 +44,30 @@ class competency_framework_repository {
         $scales = [];
         $first = true;
         foreach ($records as $r) {
-            $items = array_map('trim', explode(',', $r->scale));
-            $frameworkscount = (int)$DB->count_records('competency_framework', ['scaleid' => $r->id]);
-            $locked = 0;
-            if ($DB->record_exists('grade_items', ['scaleid' => $r->id])) {
-                $locked = 1;
-            } else if (function_exists('scale_has_records')) {
-                $locked = scale_has_records($r->id) ? 1 : 0;
-            } else if (class_exists('\grade_scale')) {
-                $gs = \grade_scale::fetch(['id' => $r->id]);
-                if ($gs && method_exists($gs, 'is_used') && $gs->is_used()) {
-                    $locked = 1;
-                }
-            }
-            $scales[] = [
-                'id'               => (int)$r->id,
-                'name'             => (string)$r->name,
-                'isdefault'        => $first ? 1 : 0,
-                'items'            => $items,
-                'locked'           => $locked,
-                'frameworks_count' => $frameworkscount,
-            ];
+            $scales[] = self::format_scale_record($r, $first);
             $first = false;
         }
         return $scales;
+    }
+
+    /**
+     * Formatea un registro de escala del sitio con métricas de bloqueo y uso.
+     *
+     * @param \stdClass $r
+     * @param bool $isdefault
+     * @return array
+     */
+    private static function format_scale_record(\stdClass $r, bool $isdefault): array {
+        $scaleid = (int)$r->id;
+
+        return [
+            'id'               => $scaleid,
+            'name'             => (string)$r->name,
+            'isdefault'        => $isdefault ? 1 : 0,
+            'items'            => array_map('trim', explode(',', $r->scale)),
+            'locked'           => self::is_scale_locked($scaleid) ? 1 : 0,
+            'frameworks_count' => self::count_frameworks_by_scale($scaleid),
+        ];
     }
 
     /**
@@ -127,45 +127,9 @@ class competency_framework_repository {
     ): array {
         global $DB;
 
-        $where = "1=1";
-        $sqlparams = [];
-
-        if (!empty($search)) {
-            $like = '%' . $search . '%';
-            $where .= " AND (" . $DB->sql_like('f.shortname', ':s1', false, false) .
-                      " OR " . $DB->sql_like('f.idnumber', ':s2', false, false) .
-                      " OR " . $DB->sql_like('f.description', ':s3', false, false) . ")";
-            $sqlparams['s1'] = $like;
-            $sqlparams['s2'] = $like;
-            $sqlparams['s3'] = $like;
-        }
-
-        if (isset($filters['visible']) && $filters['visible'] !== '' && $filters['visible'] !== '-1') {
-            $where .= " AND f.visible = :visible";
-            $sqlparams['visible'] = (int)$filters['visible'];
-        }
-
-        $sortfield = 'f.shortname';
+        [$where, $sqlparams] = self::build_frameworks_where_clause($search, $filters);
+        $sortfield = self::resolve_framework_sort_field($sort);
         $d = strtoupper($dir) === 'DESC' ? 'DESC' : 'ASC';
-        switch (strtolower($sort)) {
-            case 'idnumber':
-                $sortfield = 'f.idnumber';
-                break;
-            case 'competenciescount':
-                $sortfield = 'competenciescount';
-                break;
-            case 'visible':
-                $sortfield = 'f.visible';
-                break;
-            case 'timecreated':
-                $sortfield = 'f.timecreated';
-                break;
-            case 'shortname':
-            case 'name':
-            default:
-                $sortfield = 'f.shortname';
-                break;
-        }
 
         $sqlselect = "
             SELECT f.id, f.shortname, f.idnumber, f.description, f.visible, f.scaleid, f.timecreated, f.timemodified,
@@ -183,27 +147,84 @@ class competency_framework_repository {
         $limitfrom = $page * $perpage;
         $records = $DB->get_records_sql($sqlselect, $sqlparams, $limitfrom, $perpage);
 
-        $frameworks = [];
-        foreach ($records as $r) {
-            $frameworks[] = [
-                'id'                => (int)$r->id,
-                'shortname'         => (string)$r->shortname,
-                'idnumber'          => (string)($r->idnumber ?? ''),
-                'description'       => clean_text((string)($r->description ?? ''), FORMAT_HTML),
-                'visible'           => (int)$r->visible,
-                'scaleid'           => (int)$r->scaleid,
-                'scalename'         => (string)($r->scalename ?: 'Escala estándar'),
-                'competenciescount' => (int)$r->competenciescount,
-                'timecreated'       => (int)$r->timecreated,
-                'timemodified'      => (int)$r->timemodified,
-            ];
-        }
-
         return [
             'totalcount' => $totalcount,
             'page'       => (int)$page,
             'perpage'    => (int)$perpage,
-            'frameworks' => $frameworks,
+            'frameworks' => array_map([self::class, 'map_framework_list_record'], array_values($records)),
+        ];
+    }
+
+    /**
+     * Construye la cláusula WHERE y parámetros para el listado de marcos.
+     *
+     * @param string $search
+     * @param array $filters
+     * @return array
+     */
+    private static function build_frameworks_where_clause(string $search, array $filters): array {
+        global $DB;
+
+        $where = '1=1';
+        $sqlparams = [];
+
+        if (!empty($search)) {
+            $like = '%' . $search . '%';
+            $where .= " AND (" . $DB->sql_like('f.shortname', ':s1', false, false) .
+                      " OR " . $DB->sql_like('f.idnumber', ':s2', false, false) .
+                      " OR " . $DB->sql_like('f.description', ':s3', false, false) . ")";
+            $sqlparams['s1'] = $like;
+            $sqlparams['s2'] = $like;
+            $sqlparams['s3'] = $like;
+        }
+
+        if (isset($filters['visible']) && $filters['visible'] !== '' && $filters['visible'] !== '-1') {
+            $where .= " AND f.visible = :visible";
+            $sqlparams['visible'] = (int)$filters['visible'];
+        }
+
+        return [$where, $sqlparams];
+    }
+
+    /**
+     * Resuelve el campo de ordenamiento permitido para marcos de competencias.
+     *
+     * @param string $sort
+     * @return string
+     */
+    private static function resolve_framework_sort_field(string $sort): string {
+        $sortmap = [
+            'idnumber'          => 'f.idnumber',
+            'competenciescount' => 'competenciescount',
+            'visible'           => 'f.visible',
+            'timecreated'       => 'f.timecreated',
+            'shortname'         => 'f.shortname',
+            'name'              => 'f.shortname',
+        ];
+
+        return $sortmap[strtolower($sort)] ?? 'f.shortname';
+    }
+
+    /**
+     * Mapea un registro de marco de competencias al formato de listado paginado.
+     *
+     * @param \stdClass $r
+     * @return array
+     */
+    private static function map_framework_list_record(\stdClass $r): array {
+        $scalename = !empty($r->scalename) ? (string)$r->scalename : 'Escala estándar';
+
+        return [
+            'id'                => (int)$r->id,
+            'shortname'         => (string)$r->shortname,
+            'idnumber'          => isset($r->idnumber) ? (string)$r->idnumber : '',
+            'description'       => clean_text(isset($r->description) ? (string)$r->description : '', FORMAT_HTML),
+            'visible'           => (int)$r->visible,
+            'scaleid'           => (int)$r->scaleid,
+            'scalename'         => $scalename,
+            'competenciescount' => (int)$r->competenciescount,
+            'timecreated'       => (int)$r->timecreated,
+            'timemodified'      => (int)$r->timemodified,
         ];
     }
 
@@ -972,21 +993,26 @@ class competency_framework_repository {
               ORDER BY f.shortname ASC, c.shortname ASC";
 
         $records = $DB->get_records_sql($sql);
-        $result = [];
 
-        foreach ($records as $r) {
-            $result[] = [
-                'id'                => (int)$r->id,
-                'shortname'         => (string)$r->shortname,
-                'idnumber'          => (string)($r->idnumber ?? ''),
-                'description'       => (string)($r->description ?? ''),
-                'descriptionformat' => (int)($r->descriptionformat ?? 1),
-                'frameworkid'       => (int)$r->frameworkid,
-                'frameworkname'     => (string)$r->frameworkname,
-                'frameworkidnumber' => (string)($r->frameworkidnumber ?? ''),
-            ];
-        }
+        return array_map([self::class, 'map_flat_competency_record'], array_values($records));
+    }
 
-        return $result;
+    /**
+     * Mapea un registro de competencia plana con datos de su marco.
+     *
+     * @param \stdClass $r
+     * @return array
+     */
+    private static function map_flat_competency_record(\stdClass $r): array {
+        return [
+            'id'                => (int)$r->id,
+            'shortname'         => (string)$r->shortname,
+            'idnumber'          => isset($r->idnumber) ? (string)$r->idnumber : '',
+            'description'       => isset($r->description) ? (string)$r->description : '',
+            'descriptionformat' => isset($r->descriptionformat) ? (int)$r->descriptionformat : 1,
+            'frameworkid'       => (int)$r->frameworkid,
+            'frameworkname'     => (string)$r->frameworkname,
+            'frameworkidnumber' => isset($r->frameworkidnumber) ? (string)$r->frameworkidnumber : '',
+        ];
     }
 }

@@ -51,28 +51,7 @@ class course_cohort_action_usecase {
         require_once($CFG->dirroot . '/enrol/cohort/locallib.php');
         require_once($CFG->dirroot . '/group/lib.php');
 
-        $action = isset($params['action']) ? (string)$params['action'] : '';
-        $allowed = ['add', 'remove', 'suspend', 'activate', 'sync', 'configure', 'message'];
-        if (!in_array($action, $allowed, true)) {
-            throw new \invalid_parameter_exception("Invalid cohort action: {$action}");
-        }
-
-        $coursecontext = context_course::instance($params['courseid']);
-        require_capability('moodle/course:enrolreview', $coursecontext);
-        if ($action === 'add' || $action === 'remove' || $action === 'suspend' || $action === 'activate') {
-            require_capability('enrol/cohort:config', $coursecontext);
-        }
-        license_manager::require_active_license();
-
-        $enrolplugin = enrol_get_plugin('cohort');
-        if (!$enrolplugin) {
-            throw new moodle_exception(
-                'cohortpluginmissing',
-                'tool_management_console',
-                '',
-                'Cohort enrolment plugin is not enabled.'
-            );
-        }
+        [$action, $coursecontext, $enrolplugin] = self::validate_and_authorize($params);
 
         $course = $DB->get_record('course', ['id' => $params['courseid']], '*', MUST_EXIST);
         $resolvedgroupid = self::resolve_group($params, $course, $coursecontext);
@@ -96,37 +75,98 @@ class course_cohort_action_usecase {
                 'affectedcount' => $affected,
             ];
         } catch (\Throwable $e) {
-            try {
-                $transaction->rollback($e);
-            } catch (\Throwable $rollbackex) {
-                if ($rollbackex !== $e) {
-                    throw new \moodle_exception(
-                        'error',
-                        'moodle',
-                        '',
-                        'Transaction rollback failed: ' . $rollbackex->getMessage(),
-                        $e
-                    );
-                }
+            return self::handle_execution_exception($transaction, $e);
+        }
+    }
+
+    /**
+     * Validate action, check capabilities/license, and load cohort enrolment plugin.
+     *
+     * @param array $params Input parameters dictionary.
+     * @return array Tuple of [action, coursecontext, enrolplugin].
+     * @throws \invalid_parameter_exception If action is unsupported.
+     * @throws moodle_exception If cohort plugin is missing or license inactive.
+     */
+    private static function validate_and_authorize(array $params): array {
+        $action = isset($params['action']) ? (string)$params['action'] : '';
+        $allowed = ['add', 'remove', 'suspend', 'activate', 'sync', 'configure', 'message'];
+        if (!in_array($action, $allowed, true)) {
+            throw new \invalid_parameter_exception("Invalid cohort action: {$action}");
+        }
+
+        $coursecontext = context_course::instance($params['courseid']);
+        require_capability('moodle/course:enrolreview', $coursecontext);
+        if (in_array($action, ['add', 'remove', 'suspend', 'activate'], true)) {
+            require_capability('enrol/cohort:config', $coursecontext);
+        }
+        license_manager::require_active_license();
+
+        $enrolplugin = enrol_get_plugin('cohort');
+        if (!$enrolplugin) {
+            throw new moodle_exception(
+                'cohortpluginmissing',
+                'tool_management_console',
+                '',
+                'Cohort enrolment plugin is not enabled.'
+            );
+        }
+
+        return [$action, $coursecontext, $enrolplugin];
+    }
+
+    /**
+     * Safely rollback a delegated transaction, wrapping unexpected rollback failures.
+     *
+     * @param \moodle_transaction $transaction Active delegated transaction.
+     * @param \Throwable $e Original exception triggering rollback.
+     * @return void
+     * @throws \moodle_exception When rollback raises a distinct exception.
+     */
+    private static function rollback_safely($transaction, \Throwable $e): void {
+        try {
+            $transaction->rollback($e);
+        } catch (\Throwable $rollbackex) {
+            if ($rollbackex !== $e) {
+                throw new \moodle_exception(
+                    'error',
+                    'moodle',
+                    '',
+                    'Transaction rollback failed: ' . $rollbackex->getMessage(),
+                    $e
+                );
             }
-            $isnoperm = ($e instanceof \moodle_exception && $e->errorcode === 'nopermissions');
-            if ($e instanceof \required_capability_exception || $isnoperm) {
-                throw $e;
-            }
-            if ($e instanceof \dml_exception) {
-                debugging(get_class($e) . ': Database query execution error', DEBUG_DEVELOPER);
-            } else {
-                debugging($e->getMessage(), DEBUG_DEVELOPER);
-            }
-            $message = ($e instanceof \moodle_exception && !($e instanceof \dml_exception))
+        }
+    }
+
+    /**
+     * Rollback transaction, rethrow permission exceptions, and normalise error payloads.
+     *
+     * @param \moodle_transaction $transaction Active delegated transaction.
+     * @param \Throwable $e Exception caught during execution.
+     * @return array Normalised error response array.
+     * @throws \Throwable When authorization or rollback fails.
+     */
+    private static function handle_execution_exception($transaction, \Throwable $e): array {
+        self::rollback_safely($transaction, $e);
+
+        $isnoperm = ($e instanceof \moodle_exception && $e->errorcode === 'nopermissions');
+        if ($e instanceof \required_capability_exception || $isnoperm) {
+            throw $e;
+        }
+        if ($e instanceof \dml_exception) {
+            debugging(get_class($e) . ': Database query execution error', DEBUG_DEVELOPER);
+            $message = 'An error occurred while processing the cohort action.';
+        } else {
+            debugging($e->getMessage(), DEBUG_DEVELOPER);
+            $message = ($e instanceof \moodle_exception)
                 ? $e->getMessage()
                 : 'An error occurred while processing the cohort action.';
-            return [
-                'success'       => false,
-                'message'       => $message,
-                'affectedcount' => 0,
-            ];
         }
+        return [
+            'success'       => false,
+            'message'       => $message,
+            'affectedcount' => 0,
+        ];
     }
 
     /**

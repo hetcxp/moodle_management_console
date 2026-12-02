@@ -74,8 +74,6 @@ class user_plans extends external_api {
         int $competencyid = 0,
         array $userids = []
     ): array {
-        global $DB;
-
         $params = self::validate_parameters(self::user_plan_action_parameters(), [
             'action'       => $action,
             'userid'       => $userid,
@@ -85,16 +83,7 @@ class user_plans extends external_api {
 
         $act = $params['action'];
         $cid = (int)$params['competencyid'];
-        $batchuids = !empty($params['userids']) ? $params['userids'] : [];
-
-        if (!empty($batchuids)) {
-            $uids = array_values(array_filter(array_unique(array_map('intval', $batchuids))));
-        } else if (!empty($params['userid'])) {
-            $uids = [(int)$params['userid']];
-        } else {
-            throw new \moodle_exception('missingparam', 'error', '', 'userid');
-        }
-
+        $uids = self::resolve_target_user_ids($params);
         $planname = 'Plan de Competencias Personales';
         $lastplanid = 0;
         $anyalreadyexisted = false;
@@ -102,90 +91,10 @@ class user_plans extends external_api {
         \tool_management_console\license_manager::require_active_license();
 
         foreach ($uids as $uid) {
-            $context = context_user::instance($uid);
-            self::validate_context($context);
-            require_capability('moodle/competency:planmanage', $context);
-
-            // 1. Localizar plan ad-hoc individual (sin plantilla asociada).
-            $targetplan = null;
-            $plans = \core_competency\api::list_user_plans($uid);
-            foreach ($plans as $p) {
-                $name = is_object($p) && method_exists($p, 'get') ? $p->get('name') : ($p->name ?? '');
-                $templateid = is_object($p) && method_exists($p, 'get') ? $p->get('templateid') : ($p->templateid ?? null);
-                if (empty($templateid) && $name === $planname) {
-                    $targetplan = $p;
-                    break;
-                }
-            }
-
-            if ($act === 'assign_competency') {
-                // Si no existe, crear el plan ad-hoc.
-                if (!$targetplan) {
-                    $record = new \stdClass();
-                    $record->userid = $uid;
-                    $record->name = $planname;
-                    $record->description = 'Plan individual ad-hoc para seguimiento y acreditación de competencias personales.';
-                    $record->descriptionformat = FORMAT_HTML;
-                    $record->status = defined('\core_competency\plan::STATUS_ACTIVE')
-                        ? \core_competency\plan::STATUS_ACTIVE
-                        : 1;
-
-                    $targetplan = \core_competency\api::create_plan($record);
-                }
-
-                $planid = is_object($targetplan) && method_exists($targetplan, 'get')
-                    ? (int)$targetplan->get('id')
-                    : (int)$targetplan->id;
-                $lastplanid = $planid;
-
-                // Si el plan existe pero está completado, reabrirlo.
-                $status = is_object($targetplan) && method_exists($targetplan, 'get')
-                    ? (int)$targetplan->get('status')
-                    : (int)($targetplan->status ?? 1);
-                $completestatus = defined('\core_competency\plan::STATUS_COMPLETE')
-                    ? \core_competency\plan::STATUS_COMPLETE
-                    : 2;
-                if ($status === $completestatus) {
-                    \core_competency\api::reopen_plan($planid);
-                }
-
-                // Verificar si ya está vinculada la competencia al plan.
-                $exists = $DB->record_exists('competency_plancomp', [
-                    'planid'       => $planid,
-                    'competencyid' => $cid,
-                ]);
-
-                if ($exists) {
-                    $anyalreadyexisted = true;
-                } else {
-                    \core_competency\api::add_competency_to_plan($planid, $cid);
-                }
-            } else if ($act === 'remove_competency') {
-                $planid = 0;
-                if ($targetplan) {
-                    $planid = is_object($targetplan) && method_exists($targetplan, 'get')
-                        ? (int)$targetplan->get('id')
-                        : (int)$targetplan->id;
-
-                    $exists = $DB->record_exists('competency_plancomp', [
-                        'planid'       => $planid,
-                        'competencyid' => $cid,
-                    ]);
-
-                    if ($exists) {
-                        \core_competency\api::remove_competency_from_plan($planid, $cid);
-                    }
-
-                    // Si no quedan competencias en el plan ad-hoc, eliminar el plan para evitar residuos.
-                    $remaining = $DB->count_records('competency_plancomp', ['planid' => $planid]);
-                    if ($remaining === 0) {
-                        \core_competency\api::delete_plan($planid);
-                        $planid = 0;
-                    }
-                }
-                $lastplanid = $planid;
-            } else {
-                throw new \moodle_exception('invalidaction', 'error');
+            $outcome = self::process_single_user_plan_action($uid, $act, $cid, $planname);
+            $lastplanid = $outcome['planid'];
+            if ($outcome['alreadyexisted']) {
+                $anyalreadyexisted = true;
             }
         }
 
@@ -196,6 +105,202 @@ class user_plans extends external_api {
             'success'         => true,
             'processed_count' => count($uids),
         ];
+    }
+
+    /**
+     * Resolve and deduplicate target user IDs from batch or single-user parameters.
+     *
+     * @param array $params
+     * @return array
+     * @throws \moodle_exception
+     */
+    private static function resolve_target_user_ids(array $params): array {
+        if (!empty($params['userids'])) {
+            return array_values(array_filter(array_unique(array_map('intval', $params['userids']))));
+        }
+        if (!empty($params['userid'])) {
+            return [(int)$params['userid']];
+        }
+
+        throw new \moodle_exception('missingparam', 'error', '', 'userid');
+    }
+
+    /**
+     * Validate capability and execute a plan competency mutation for a single user.
+     *
+     * @param int $uid
+     * @param string $act
+     * @param int $cid
+     * @param string $planname
+     * @return array
+     * @throws \moodle_exception
+     */
+    private static function process_single_user_plan_action(int $uid, string $act, int $cid, string $planname): array {
+        $context = context_user::instance($uid);
+        self::validate_context($context);
+        require_capability('moodle/competency:planmanage', $context);
+
+        $targetplan = self::find_adhoc_personal_plan($uid, $planname);
+
+        if ($act === 'assign_competency') {
+            return self::assign_competency_to_user_plan($uid, $targetplan, $cid, $planname);
+        }
+        if ($act === 'remove_competency') {
+            return [
+                'planid'         => self::remove_competency_from_user_plan($targetplan, $cid),
+                'alreadyexisted' => false,
+            ];
+        }
+
+        throw new \moodle_exception('invalidaction', 'error');
+    }
+
+    /**
+     * Locate a user's ad-hoc personal competency plan (without template).
+     *
+     * @param int $uid
+     * @param string $planname
+     * @return mixed
+     */
+    private static function find_adhoc_personal_plan(int $uid, string $planname): mixed {
+        $plans = \core_competency\api::list_user_plans($uid);
+        foreach ($plans as $plan) {
+            $name = self::get_plan_property($plan, 'name', '');
+            $templateid = self::get_plan_property($plan, 'templateid', null);
+            if (empty($templateid) && $name === $planname) {
+                return $plan;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Read a field from either a core_competency persistent model or stdClass record.
+     *
+     * @param mixed $plan
+     * @param string $property
+     * @param mixed $default
+     * @return mixed
+     */
+    private static function get_plan_property(mixed $plan, string $property, mixed $default = null): mixed {
+        if (is_object($plan) && method_exists($plan, 'get')) {
+            return $plan->get($property);
+        }
+        if (is_object($plan) && isset($plan->$property)) {
+            return $plan->$property;
+        }
+
+        return $default;
+    }
+
+    /**
+     * Ensure an active personal plan exists and link the competency to it.
+     *
+     * @param int $uid
+     * @param mixed $targetplan
+     * @param int $cid
+     * @param string $planname
+     * @return array
+     */
+    private static function assign_competency_to_user_plan(int $uid, mixed $targetplan, int $cid, string $planname): array {
+        if (!$targetplan) {
+            $targetplan = self::create_adhoc_personal_plan($uid, $planname);
+        }
+
+        $planid = (int)self::get_plan_property($targetplan, 'id', 0);
+        self::reopen_plan_if_completed($targetplan, $planid);
+
+        $exists = self::is_competency_in_plan($planid, $cid);
+        if (!$exists) {
+            \core_competency\api::add_competency_to_plan($planid, $cid);
+        }
+
+        return [
+            'planid'         => $planid,
+            'alreadyexisted' => $exists,
+        ];
+    }
+
+    /**
+     * Create a new ad-hoc personal learning plan for a user.
+     *
+     * @param int $uid
+     * @param string $planname
+     * @return mixed
+     */
+    private static function create_adhoc_personal_plan(int $uid, string $planname): mixed {
+        $record = new \stdClass();
+        $record->userid = $uid;
+        $record->name = $planname;
+        $record->description = 'Plan individual ad-hoc para seguimiento y acreditación de competencias personales.';
+        $record->descriptionformat = FORMAT_HTML;
+        $record->status = defined('\core_competency\plan::STATUS_ACTIVE')
+            ? \core_competency\plan::STATUS_ACTIVE
+            : 1;
+
+        return \core_competency\api::create_plan($record);
+    }
+
+    /**
+     * Reopen a personal learning plan when its current status is completed.
+     *
+     * @param mixed $targetplan
+     * @param int $planid
+     * @return void
+     */
+    private static function reopen_plan_if_completed(mixed $targetplan, int $planid): void {
+        $status = (int)self::get_plan_property($targetplan, 'status', 1);
+        $completestatus = defined('\core_competency\plan::STATUS_COMPLETE')
+            ? \core_competency\plan::STATUS_COMPLETE
+            : 2;
+        if ($status === $completestatus) {
+            \core_competency\api::reopen_plan($planid);
+        }
+    }
+
+    /**
+     * Remove a competency from an ad-hoc plan and delete the plan if empty.
+     *
+     * @param mixed $targetplan
+     * @param int $cid
+     * @return int
+     */
+    private static function remove_competency_from_user_plan(mixed $targetplan, int $cid): int {
+        global $DB;
+
+        if (!$targetplan) {
+            return 0;
+        }
+
+        $planid = (int)self::get_plan_property($targetplan, 'id', 0);
+        if (self::is_competency_in_plan($planid, $cid)) {
+            \core_competency\api::remove_competency_from_plan($planid, $cid);
+        }
+
+        $remaining = $DB->count_records('competency_plancomp', ['planid' => $planid]);
+        if ($remaining === 0) {
+            \core_competency\api::delete_plan($planid);
+            return 0;
+        }
+
+        return $planid;
+    }
+
+    /**
+     * Check whether a competency is already linked to a learning plan.
+     *
+     * @param int $planid
+     * @param int $competencyid
+     * @return bool
+     */
+    private static function is_competency_in_plan(int $planid, int $competencyid): bool {
+        global $DB;
+
+        return $DB->record_exists('competency_plancomp', [
+            'planid'       => $planid,
+            'competencyid' => $competencyid,
+        ]);
     }
 
     /**

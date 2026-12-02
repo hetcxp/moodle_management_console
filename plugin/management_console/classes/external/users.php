@@ -59,8 +59,6 @@ class users extends external_api {
      * @return array
      */
     public static function get_users_kpis(): array {
-        global $CFG;
-
         $context = context_system::instance();
         self::validate_context($context);
         require_capability('moodle/user:viewalldetails', $context);
@@ -70,26 +68,49 @@ class users extends external_api {
             return $cached;
         }
 
-        $primaryadmin = get_admin();
-        $adminid = $primaryadmin ? (int)$primaryadmin->id : 1;
-        $guestid = $CFG->siteguest ?? 0;
-        $sqlparams = ['adminid' => $adminid, 'guestid' => $guestid];
-
-        $recentthreshold = time() - (30 * 86400); // 30 days.
-        $sqlparams['recent'] = $recentthreshold;
-
+        $sqlparams = self::build_users_kpi_query_params();
         $stats = user_repository::get_users_kpi_stats($sqlparams);
         $progress = user_repository::get_users_kpi_avg_progress($sqlparams);
-
-        $result = [
-            'total_users'     => (int)($stats->total_users ?? 0),
-            'active_users'    => (int)($stats->active_users ?? 0),
-            'suspended_users' => (int)($stats->suspended_users ?? 0),
-            'recent_active'   => (int)($stats->recent_active ?? 0),
-            'avg_progress'    => (float)($progress ?? 0),
-        ];
+        $result = self::format_users_kpi_result($stats, $progress);
 
         \tool_management_console\cache_manager::set_kpi('user_kpis', $result);
+        return $result;
+    }
+
+    /**
+     * Build SQL parameters for aggregated user KPI queries.
+     *
+     * @return array
+     */
+    private static function build_users_kpi_query_params(): array {
+        global $CFG;
+
+        $primaryadmin = get_admin();
+        $adminid = $primaryadmin ? (int)$primaryadmin->id : 1;
+        $guestid = isset($CFG->siteguest) ? $CFG->siteguest : 0;
+
+        return [
+            'adminid' => $adminid,
+            'guestid' => $guestid,
+            'recent'  => time() - (30 * 86400), // 30 days.
+        ];
+    }
+
+    /**
+     * Normalize aggregated user KPI records and progress float into API payload.
+     *
+     * @param mixed $stats
+     * @param mixed $progress
+     * @return array
+     */
+    private static function format_users_kpi_result(mixed $stats, mixed $progress): array {
+        $keys = ['total_users', 'active_users', 'suspended_users', 'recent_active'];
+        $result = [];
+        foreach ($keys as $key) {
+            $result[$key] = (is_object($stats) && isset($stats->$key)) ? (int)$stats->$key : 0;
+        }
+        $result['avg_progress'] = isset($progress) ? (float)$progress : 0.0;
+
         return $result;
     }
 
@@ -698,58 +719,20 @@ class users extends external_api {
             'fileContent' => $filecontent,
         ]);
 
-        $csv = base64_decode($params['fileContent'], true);
-        if ($csv === false) {
-            return ['success' => false, 'message' => 'Invalid base64 encoding'];
-        }
-
-        $lines = explode("\n", trim($csv));
-        if (count($lines) < 2) {
-            return ['success' => false, 'message' => 'Empty CSV or missing header'];
-        }
-
-        $headers = str_getcsv(array_shift($lines));
-        $headers = array_map('trim', $headers);
-
-        $requiredheaders = ['username', 'email', 'firstname', 'lastname', 'password'];
-        foreach ($requiredheaders as $req) {
-            if (!in_array($req, $headers)) {
-                return ['success' => false, 'message' => 'Missing required column: ' . $req];
-            }
+        $parsed = self::parse_users_csv_payload($params['fileContent']);
+        if (!empty($parsed['error'])) {
+            return ['success' => false, 'message' => $parsed['error']];
         }
 
         $created = 0;
         $errors = [];
 
-        foreach ($lines as $linenum => $line) {
-            $line = trim($line);
-            if (empty($line)) {
-                continue;
-            }
-
-            $row = str_getcsv($line);
-            if (count($row) !== count($headers)) {
-                $errors[] = "Row " . ($linenum + 2) . ": Column count mismatch";
-                continue;
-            }
-
-            $data = array_combine($headers, $row);
-
-            $user = new \stdClass();
-            $user->username = $data['username'];
-            $user->password = $data['password'];
-            $user->firstname = $data['firstname'];
-            $user->lastname = $data['lastname'];
-            $user->email = $data['email'];
-            $user->confirmed = 1;
-            $user->mnethostid = $CFG->mnet_localhost_id;
-            $user->auth = 'manual';
-
-            try {
-                user_create_user($user, true, false);
+        foreach ($parsed['lines'] as $linenum => $line) {
+            $rowoutcome = self::process_user_csv_row($linenum, $line, $parsed['headers']);
+            if ($rowoutcome['status'] === 'success') {
                 $created++;
-            } catch (\Exception $e) {
-                $errors[] = "Row " . ($linenum + 2) . ": " . $e->getMessage();
+            } else if ($rowoutcome['status'] === 'error') {
+                $errors[] = $rowoutcome['error'];
             }
         }
 
@@ -757,13 +740,113 @@ class users extends external_api {
             \tool_management_console\cache_manager::invalidate_kpis('user_kpis');
         }
 
-        $msg = "Created $created users.";
-        if (count($errors) > 0) {
-            $slice = array_slice($errors, 0, 3);
-            $msg .= " " . count($errors) . " errors. " . implode("; ", $slice) . (count($errors) > 3 ? "..." : "");
+        return self::build_user_csv_response($created, $errors);
+    }
+
+    /**
+     * Decode base64 user CSV payload and validate header columns.
+     *
+     * @param string $encoded
+     * @return array
+     */
+    private static function parse_users_csv_payload(string $encoded): array {
+        $csv = base64_decode($encoded, true);
+        if ($csv === false) {
+            return ['error' => 'Invalid base64 encoding'];
         }
 
-        return ['success' => count($errors) === 0, 'message' => $msg];
+        $lines = explode("\n", trim($csv));
+        if (count($lines) < 2) {
+            return ['error' => 'Empty CSV or missing header'];
+        }
+
+        $headers = array_map('trim', str_getcsv(array_shift($lines)));
+        $missing = self::find_missing_user_csv_column($headers);
+        if ($missing !== '') {
+            return ['error' => 'Missing required column: ' . $missing];
+        }
+
+        return [
+            'error'   => '',
+            'headers' => $headers,
+            'lines'   => $lines,
+        ];
+    }
+
+    /**
+     * Check required columns in the CSV header and return first missing column name.
+     *
+     * @param array $headers
+     * @return string
+     */
+    private static function find_missing_user_csv_column(array $headers): string {
+        $requiredheaders = ['username', 'email', 'firstname', 'lastname', 'password'];
+        foreach ($requiredheaders as $req) {
+            if (!in_array($req, $headers)) {
+                return $req;
+            }
+        }
+
+        return '';
+    }
+
+    /**
+     * Parse and create a single user from a CSV line.
+     *
+     * @param int $linenum
+     * @param string $line
+     * @param array $headers
+     * @return array
+     */
+    private static function process_user_csv_row(int $linenum, string $line, array $headers): array {
+        global $CFG;
+
+        $trimmed = trim($line);
+        if (empty($trimmed)) {
+            return ['status' => 'skip', 'error' => ''];
+        }
+
+        $row = str_getcsv($trimmed);
+        if (count($row) !== count($headers)) {
+            return ['status' => 'error', 'error' => 'Row ' . ($linenum + 2) . ': Column count mismatch'];
+        }
+
+        $data = array_combine($headers, $row);
+        $user = new \stdClass();
+        $user->username = $data['username'];
+        $user->password = $data['password'];
+        $user->firstname = $data['firstname'];
+        $user->lastname = $data['lastname'];
+        $user->email = $data['email'];
+        $user->confirmed = 1;
+        $user->mnethostid = $CFG->mnet_localhost_id;
+        $user->auth = 'manual';
+
+        try {
+            user_create_user($user, true, false);
+            return ['status' => 'success', 'error' => ''];
+        } catch (\Exception $e) {
+            return ['status' => 'error', 'error' => 'Row ' . ($linenum + 2) . ': ' . $e->getMessage()];
+        }
+    }
+
+    /**
+     * Build summary response for bulk user CSV import.
+     *
+     * @param int $created
+     * @param array $errors
+     * @return array
+     */
+    private static function build_user_csv_response(int $created, array $errors): array {
+        $msg = "Created $created users.";
+        $errorcount = count($errors);
+        if ($errorcount > 0) {
+            $slice = array_slice($errors, 0, 3);
+            $ellipsis = $errorcount > 3 ? '...' : '';
+            $msg .= ' ' . $errorcount . ' errors. ' . implode('; ', $slice) . $ellipsis;
+        }
+
+        return ['success' => $errorcount === 0, 'message' => $msg];
     }
 
     /**

@@ -72,29 +72,12 @@ class autologin extends external_api {
 
         // Security TD-AUTH-001: Validate destination to prevent open redirect.
         $dest = trim($params['destination']);
-        $allowed = false;
-        if (str_starts_with($dest, '/') && !str_starts_with($dest, '//') && !str_starts_with($dest, '/\\')) {
-            $allowed = true;
-        } else {
-            $parseddest = parse_url($dest);
-            $parsedwww = parse_url($CFG->wwwroot);
-            if (
-                !empty($parseddest['host']) && !empty($parsedwww['host']) &&
-                strcasecmp($parseddest['host'], $parsedwww['host']) === 0
-            ) {
-                $allowed = true;
-            }
-        }
-        if (!$allowed) {
+        if (!self::is_internal_redirect_destination($dest)) {
             throw new \invalid_parameter_exception('The destination redirect URL must be internal to this Moodle site.');
         }
 
         require_once($CFG->dirroot . '/user/lib.php');
-
-        $key = get_user_key('tool/management_console', $USER->id);
-        if (!$key) {
-            $key = create_user_key('tool/management_console', $USER->id, null, null, time() + 900);
-        }
+        $key = self::get_or_create_autologin_token((int)$USER->id);
 
         // Endpoint de autologin en plugin root: admin/tool/management_console/autologin.php.
         $autologinurl = new \moodle_url('/admin/tool/management_console/autologin.php', [
@@ -105,6 +88,43 @@ class autologin extends external_api {
         return [
             'url' => $autologinurl->out(false),
         ];
+    }
+
+    /**
+     * Validate that redirect destination is a safe internal relative path or same-host URL.
+     *
+     * @param string $dest
+     * @return bool
+     */
+    private static function is_internal_redirect_destination(string $dest): bool {
+        global $CFG;
+
+        if (str_starts_with($dest, '/') && !str_starts_with($dest, '//') && !str_starts_with($dest, '/\\')) {
+            return true;
+        }
+
+        $parseddest = parse_url($dest);
+        $parsedwww = parse_url($CFG->wwwroot);
+        if (empty($parseddest['host']) || empty($parsedwww['host'])) {
+            return false;
+        }
+
+        return strcasecmp($parseddest['host'], $parsedwww['host']) === 0;
+    }
+
+    /**
+     * Retrieve an existing autologin user key or create a new short-lived token.
+     *
+     * @param int $userid
+     * @return string
+     */
+    private static function get_or_create_autologin_token(int $userid): string {
+        $key = get_user_key('tool/management_console', $userid);
+        if (!$key) {
+            $key = create_user_key('tool/management_console', $userid, null, null, time() + 900);
+        }
+
+        return $key;
     }
 
     /**

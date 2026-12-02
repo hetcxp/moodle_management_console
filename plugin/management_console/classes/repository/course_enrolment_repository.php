@@ -162,6 +162,17 @@ class course_enrolment_repository {
     }
 
     /**
+     * Build a parameterized IN clause for course module IDs.
+     *
+     * @param array $cmids Course module IDs.
+     * @return array Tuple of SQL IN fragment and named parameters.
+     */
+    private static function build_cm_in_filter(array $cmids): array {
+        global $DB;
+        return $DB->get_in_or_equal($cmids, SQL_PARAMS_NAMED, 'cm');
+    }
+
+    /**
      * Get completion counts per user for given course module IDs.
      *
      * @param array $cmids
@@ -173,7 +184,7 @@ class course_enrolment_repository {
         if (empty($cmids)) {
             return [];
         }
-        [$incmids, $cmparams] = $DB->get_in_or_equal($cmids, SQL_PARAMS_NAMED, 'cm');
+        [$incmids, $cmparams] = self::build_cm_in_filter($cmids);
         [$usersql, $params] = self::build_user_in_filter($userids, 'userid', $cmparams);
         $sql = "
             SELECT userid, COUNT(DISTINCT coursemoduleid) as completedcount
@@ -815,7 +826,7 @@ class course_enrolment_repository {
      * @return array Progress map indexed by course ID.
      */
     public static function get_user_courses_progress_data(int $userid, array $enrolledcourses): array {
-        global $DB, $CFG;
+        global $CFG;
         if (empty($enrolledcourses)) {
             return [];
         }
@@ -823,63 +834,129 @@ class course_enrolment_repository {
         require_once($CFG->libdir . '/completionlib.php');
 
         $courseids = array_keys($enrolledcourses);
+        $completedmap = self::fetch_completed_courses_map($userid, $courseids);
+        [$trackablebycourse, $allcmids] = self::collect_trackable_activities($enrolledcourses);
+        $cmcompletedcounts = self::fetch_completed_cm_counts($userid, array_keys($allcmids));
+
+        $progressmap = [];
+        foreach ($enrolledcourses as $c) {
+            $progressmap[$c->id] = self::calculate_course_progress_percentage(
+                (int)$c->id,
+                $completedmap,
+                $trackablebycourse,
+                $cmcompletedcounts
+            );
+        }
+
+        return $progressmap;
+    }
+
+    /**
+     * Fetch directly completed courses map for a user.
+     *
+     * @param int $userid User ID.
+     * @param array $courseids Course IDs.
+     * @return array Map of course ID => 100.
+     */
+    private static function fetch_completed_courses_map(int $userid, array $courseids): array {
+        global $DB;
         [$incsql, $incparams] = $DB->get_in_or_equal($courseids, SQL_PARAMS_NAMED, 'c');
         $params = array_merge(['userid' => $userid], $incparams);
 
-        // Direct course completions (100%).
         $sqlcompletions = "
             SELECT course, 100 AS progress
               FROM {course_completions}
              WHERE userid = :userid AND course $incsql AND timecompleted > 0
         ";
-        $completedmap = $DB->get_records_sql_menu($sqlcompletions, $params) ?: [];
+        return $DB->get_records_sql_menu($sqlcompletions, $params) ?: [];
+    }
 
-        // Trackable activities by course.
+    /**
+     * Collect trackable activity counts and course-module IDs across courses.
+     *
+     * @param array $enrolledcourses Enrolled course records.
+     * @return array Tuple of [$trackablebycourse, $allcmids].
+     */
+    private static function collect_trackable_activities(array $enrolledcourses): array {
         $trackablebycourse = [];
         $allcmids = [];
         foreach ($enrolledcourses as $c) {
-            $courseobj = \tool_management_console\repository\course_repository::get_course($c->id);
-            if ($courseobj) {
-                $cinfo = \tool_management_console\moodle_version_helper::get_completion_info($courseobj);
-                if ($cinfo->is_enabled()) {
-                    $acts = $cinfo->get_activities();
-                    $trackablebycourse[$c->id] = count($acts);
-                    foreach (array_keys($acts) as $cmid) {
-                        $allcmids[$cmid] = $c->id;
-                    }
-                } else {
-                    $trackablebycourse[$c->id] = 0;
-                }
+            $cmids = self::get_course_trackable_cmids((int)$c->id);
+            if ($cmids === null) {
+                continue;
+            }
+            $trackablebycourse[$c->id] = count($cmids);
+            foreach ($cmids as $cmid) {
+                $allcmids[$cmid] = $c->id;
             }
         }
+        return [$trackablebycourse, $allcmids];
+    }
 
-        // Batch fetch completed modules.
-        $cmcompletedcounts = [];
-        if (!empty($allcmids)) {
-            [$incmsql, $incmparams] = $DB->get_in_or_equal(array_keys($allcmids), SQL_PARAMS_NAMED, 'cm');
-            $cmparams = array_merge(['userid' => $userid], $incmparams);
-            $sqlcm = "
-                SELECT cm.course, COUNT(DISTINCT cmc.coursemoduleid) as completed_count
-                  FROM {course_modules_completion} cmc
-                  JOIN {course_modules} cm ON cm.id = cmc.coursemoduleid
-                 WHERE cmc.userid = :userid AND cmc.coursemoduleid $incmsql AND cmc.completionstate IN (1, 2)
-              GROUP BY cm.course
-            ";
-            $cmcompletedcounts = $DB->get_records_sql_menu($sqlcm, $cmparams) ?: [];
+    /**
+     * Get trackable course module IDs for a single course.
+     *
+     * @param int $courseid Course ID.
+     * @return array|null Trackable CM IDs, or null if course record not found.
+     */
+    private static function get_course_trackable_cmids(int $courseid): ?array {
+        $courseobj = \tool_management_console\repository\course_repository::get_course($courseid);
+        if (!$courseobj) {
+            return null;
         }
-
-        $progressmap = [];
-        foreach ($enrolledcourses as $c) {
-            if (isset($completedmap[$c->id])) {
-                $progressmap[$c->id] = 100;
-            } else if (!empty($trackablebycourse[$c->id])) {
-                $cmdone = isset($cmcompletedcounts[$c->id]) ? (int)$cmcompletedcounts[$c->id] : 0;
-                $progressmap[$c->id] = (int)round(($cmdone / $trackablebycourse[$c->id]) * 100);
-            } else {
-                $progressmap[$c->id] = 0;
-            }
+        $cinfo = \tool_management_console\moodle_version_helper::get_completion_info($courseobj);
+        if (!$cinfo->is_enabled()) {
+            return [];
         }
+        return array_keys($cinfo->get_activities());
+    }
 
-        return $progressmap;
+    /**
+     * Batch fetch completed module counts per course for a user.
+     *
+     * @param int $userid User ID.
+     * @param array $cmids Course module IDs.
+     * @return array Map of course ID => completed module count.
+     */
+    private static function fetch_completed_cm_counts(int $userid, array $cmids): array {
+        global $DB;
+        if (empty($cmids)) {
+            return [];
+        }
+        [$incmsql, $incmparams] = self::build_cm_in_filter($cmids);
+        $cmparams = array_merge(['userid' => $userid], $incmparams);
+        $sqlcm = "
+            SELECT cm.course, COUNT(DISTINCT cmc.coursemoduleid) as completed_count
+              FROM {course_modules_completion} cmc
+              JOIN {course_modules} cm ON cm.id = cmc.coursemoduleid
+             WHERE cmc.userid = :userid AND cmc.coursemoduleid $incmsql AND cmc.completionstate IN (1, 2)
+          GROUP BY cm.course
+        ";
+        return $DB->get_records_sql_menu($sqlcm, $cmparams) ?: [];
+    }
+
+    /**
+     * Calculate final completion percentage for a single course.
+     *
+     * @param int $courseid Course ID.
+     * @param array $completedmap Direct course completions map.
+     * @param array $trackablebycourse Trackable activity counts per course.
+     * @param array $cmcompletedcounts Completed activity counts per course.
+     * @return int Completion percentage (0-100).
+     */
+    private static function calculate_course_progress_percentage(
+        int $courseid,
+        array $completedmap,
+        array $trackablebycourse,
+        array $cmcompletedcounts
+    ): int {
+        if (isset($completedmap[$courseid])) {
+            return 100;
+        }
+        if (empty($trackablebycourse[$courseid])) {
+            return 0;
+        }
+        $cmdone = isset($cmcompletedcounts[$courseid]) ? (int)$cmcompletedcounts[$courseid] : 0;
+        return (int)round(($cmdone / $trackablebycourse[$courseid]) * 100);
     }
 }

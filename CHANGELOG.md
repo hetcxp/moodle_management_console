@@ -5,6 +5,13 @@ Todos los cambios notables de este proyecto se documentan en este archivo.
 El formato está basado en [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 y este proyecto adhiere a [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.14] - 2026-12-02
+
+### Refactoring & Deuda KISS (Ciclo 3)
+- **Eliminación Total de Deuda PHP KISS/SOLID/DRY:** Descomposición modular de métodos complejos y extracción de helpers cohesivos en 25 archivos PHP del plugin (`classes/admin/license_setting.php`, `classes/license_manager.php`, `lib.php`, casos de uso en `classes/application/`, endpoints en `classes/external/` y repositorios en `classes/repository/`), cerrando el backlog arquitectónico PHP (`97 -> 53 -> 0` en código PHP).
+- **Timer Policy CLI:** Encapsulación de esperas en `scripts/timer_policy.js` consumida por `scripts/deploy_subcourseenrol.js` y `scripts/sync-moodle-plugins.js` (`0` hallazgos en `scripts/`).
+- **Release & Upgrade:** Bump de versión a `2026120201` (`1.3.14`) y verificación integral con PHPUnit (`122` tests, `921` assertions) y Copilot Gate `APPROVED`.
+
 ## [1.3.13] - 2026-12-02
 
 ### Refactoring & Arquitectura (Ciclo 2)

@@ -3,6 +3,7 @@ import path from 'path';
 import puppeteer from 'puppeteer-core';
 import { loadEnv, getChromeExecutable } from './env-helper.js';
 import { loginMoodle, takeScreenshot } from './automation-helper.js';
+import { waitDelay } from './timer_policy.js';
 
 const ROOT_DIR = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 loadEnv(ROOT_DIR);
@@ -80,7 +81,7 @@ async function deployToSite(baseUrl) {
     console.log('  Abriendo selector de archivos Filepicker...');
     await page.waitForSelector('.fp-btn-choose', { visible: true, timeout: 30000 });
     await page.$eval('.fp-btn-choose', el => el.scrollIntoView({ behavior: 'instant', block: 'center' }));
-    await new Promise(r => setTimeout(r, 1000));
+    await waitDelay(1000);
     await page.click('.fp-btn-choose');
 
     await page.waitForSelector('.moodle-dialogue-bd, .fp-repo-upload, .fp-repo-area', { visible: true, timeout: 25000 });
@@ -94,7 +95,7 @@ async function deployToSite(baseUrl) {
       });
       if (uploadRepo) uploadRepo.click();
     });
-    await new Promise(r => setTimeout(r, 1500));
+    await waitDelay(1500);
 
     console.log(`  Subiendo archivo: ${path.basename(ZIP_PATH)}...`);
     const fileInput = await page.waitForSelector('.fp-form-container input[type="file"], input[name="repo_upload_file"], input[type="file"]', {
@@ -113,7 +114,7 @@ async function deployToSite(baseUrl) {
       const isClosed = !document.querySelector('.moodle-dialogue-focused');
       return hasItem && isClosed;
     }, { timeout: 45000 });
-    await new Promise(r => setTimeout(r, 1500));
+    await waitDelay(1500);
 
     console.log('  Enviando formulario de instalación...');
     const submitInstallBtn = await page.$('#id_submitbutton');
@@ -173,7 +174,7 @@ async function deployToSite(baseUrl) {
       }
 
       await page.waitForFunction(() => document.readyState === 'complete' && !!document.body, { timeout: 30000 }).catch(() => {});
-      await new Promise(r => setTimeout(r, 3000));
+      await waitDelay(3000);
 
       let progressBtn = null;
       for (let retry = 0; retry < 8; retry++) {
@@ -201,7 +202,7 @@ async function deployToSite(baseUrl) {
 
         progressBtn = progressHandle.asElement();
         if (progressBtn) break;
-        await new Promise(r => setTimeout(r, 2000));
+        await waitDelay(2000);
       }
 
       if (progressBtn) {
@@ -212,7 +213,7 @@ async function deployToSite(baseUrl) {
             progressBtn.click(),
             page.waitForNavigation({ waitUntil: 'domcontentloaded', timeout: 180000 }).catch(() => {})
           ]);
-          await new Promise(r => setTimeout(r, 3000));
+          await waitDelay(3000);
         } catch (err) {
           console.log(`    Navegación concluida o botón no interactivo (${err.message}).`);
           break;

@@ -38,8 +38,8 @@ Plugin de administración y consola de gestión centralizada (`admin/tool/manage
 ## Información de Versión
 
 - **Componente:** `tool_management_console`
-- **Versión:** `2026120200`
-- **Release:** `1.3.13`
+- **Versión:** `2026120201`
+- **Release:** `1.3.14`
 - **Maturity:** `MATURITY_STABLE`
 - **Requires:** Moodle 4.5+ (`2024100700`)
 

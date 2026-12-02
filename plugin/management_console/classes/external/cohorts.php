@@ -194,91 +194,163 @@ class cohorts extends external_api {
             'description' => $description,
         ]);
 
-        $act = $params['action'];
-        $affected = 0;
-
         $transaction = $DB->start_delegated_transaction();
         try {
-            switch ($act) {
-                case 'create':
-                    if (empty($params['name'])) {
-                        $transaction->allow_commit();
-                        return ['success' => false, 'message' => 'Cohort name is required', 'affectedcount' => 0];
-                    }
-                    $data = new \stdClass();
-                    $data->name = $params['name'];
-                    $data->idnumber = $params['idnumber'];
-                    $data->description = clean_text($params['description'], FORMAT_HTML);
-                    $data->descriptionformat = FORMAT_HTML;
-                    $data->contextid = $context->id;
-
-                    $id = cohort_add_cohort($data);
-                    $transaction->allow_commit();
-                    return [
-                        'success'       => true,
-                        'message'       => 'Cohort created successfully with ID ' . $id,
-                        'affectedcount' => 1,
-                    ];
-
-                case 'edit':
-                    if (empty($params['cohortid']) || empty($params['name'])) {
-                        $transaction->allow_commit();
-                        return ['success' => false, 'message' => 'cohortid and name are required', 'affectedcount' => 0];
-                    }
-                    $data = new \stdClass();
-                    $data->id = $params['cohortid'];
-                    $data->name = $params['name'];
-                    $data->idnumber = $params['idnumber'];
-                    $data->description = clean_text($params['description'], FORMAT_HTML);
-                    $data->descriptionformat = FORMAT_HTML;
-                    $data->contextid = $context->id;
-
-                    cohort_update_cohort($data);
-                    $transaction->allow_commit();
-                    return [
-                        'success'       => true,
-                        'message'       => 'Cohort updated successfully',
-                        'affectedcount' => 1,
-                    ];
-
-                case 'delete':
-                    if (empty($params['cohortid'])) {
-                        $transaction->allow_commit();
-                        return ['success' => false, 'message' => 'cohortid is required', 'affectedcount' => 0];
-                    }
-                    $cohort = cohort_repository::get_cohort($params['cohortid']);
-                    if ($cohort) {
-                        cohort_delete_cohort($cohort);
-                        $affected = 1;
-                    }
-                    break;
-
-                default:
-                    $transaction->allow_commit();
-                    return ['success' => false, 'message' => 'Unknown action: ' . $act, 'affectedcount' => 0];
-            }
+            $outcome = self::dispatch_cohort_action($params['action'], $params, $context);
             $transaction->allow_commit();
-            \tool_management_console\cache_manager::invalidate_kpis('cohort_kpis');
+            if ($outcome['invalidate']) {
+                \tool_management_console\cache_manager::invalidate_kpis('cohort_kpis');
+            }
+            return $outcome['response'];
         } catch (\Throwable $e) {
-            try {
-                $transaction->rollback($e);
-            } catch (\Throwable $rollbackex) {
-                if ($rollbackex !== $e) {
-                    throw $rollbackex;
-                }
-            }
-            if ($e instanceof \required_capability_exception) {
-                throw $e;
-            }
-            debugging($e->getMessage(), DEBUG_DEVELOPER);
-            return ['success' => false, 'message' => $e->getMessage(), 'affectedcount' => 0];
+            return self::handle_cohort_action_exception($transaction, $e);
+        }
+    }
+
+    /**
+     * Dispatch a validated cohort mutation action inside the active transaction.
+     *
+     * @param string $act
+     * @param array $params
+     * @param \context $context
+     * @return array
+     */
+    private static function dispatch_cohort_action(string $act, array $params, \context $context): array {
+        if ($act === 'create') {
+            return ['response' => self::create_cohort_action($params, $context), 'invalidate' => false];
+        }
+        if ($act === 'edit') {
+            return ['response' => self::edit_cohort_action($params, $context), 'invalidate' => false];
+        }
+        if ($act === 'delete') {
+            return self::delete_cohort_action($params);
         }
 
         return [
-            'success'       => true,
-            'message'       => "Action {$act} executed successfully.",
-            'affectedcount' => $affected,
+            'response'   => ['success' => false, 'message' => 'Unknown action: ' . $act, 'affectedcount' => 0],
+            'invalidate' => false,
         ];
+    }
+
+    /**
+     * Create a new cohort record.
+     *
+     * @param array $params
+     * @param \context $context
+     * @return array
+     */
+    private static function create_cohort_action(array $params, \context $context): array {
+        if (empty($params['name'])) {
+            return ['success' => false, 'message' => 'Cohort name is required', 'affectedcount' => 0];
+        }
+
+        $data = self::build_cohort_record($params, $context);
+        $id = cohort_add_cohort($data);
+
+        return [
+            'success'       => true,
+            'message'       => 'Cohort created successfully with ID ' . $id,
+            'affectedcount' => 1,
+        ];
+    }
+
+    /**
+     * Modify an existing cohort record.
+     *
+     * @param array $params
+     * @param \context $context
+     * @return array
+     */
+    private static function edit_cohort_action(array $params, \context $context): array {
+        if (empty($params['cohortid']) || empty($params['name'])) {
+            return ['success' => false, 'message' => 'cohortid and name are required', 'affectedcount' => 0];
+        }
+
+        $data = self::build_cohort_record($params, $context, (int)$params['cohortid']);
+        cohort_update_cohort($data);
+
+        return [
+            'success'       => true,
+            'message'       => 'Cohort updated successfully',
+            'affectedcount' => 1,
+        ];
+    }
+
+    /**
+     * Delete an existing cohort record if present.
+     *
+     * @param array $params
+     * @return array
+     */
+    private static function delete_cohort_action(array $params): array {
+        if (empty($params['cohortid'])) {
+            return [
+                'response'   => ['success' => false, 'message' => 'cohortid is required', 'affectedcount' => 0],
+                'invalidate' => false,
+            ];
+        }
+
+        $affected = 0;
+        $cohort = cohort_repository::get_cohort($params['cohortid']);
+        if ($cohort) {
+            cohort_delete_cohort($cohort);
+            $affected = 1;
+        }
+
+        return [
+            'response'   => [
+                'success'       => true,
+                'message'       => 'Action delete executed successfully.',
+                'affectedcount' => $affected,
+            ],
+            'invalidate' => true,
+        ];
+    }
+
+    /**
+     * Build a sanitized stdClass payload for cohort creation or update.
+     *
+     * @param array $params
+     * @param \context $context
+     * @param int $cohortid
+     * @return \stdClass
+     */
+    private static function build_cohort_record(array $params, \context $context, int $cohortid = 0): \stdClass {
+        $data = new \stdClass();
+        if ($cohortid > 0) {
+            $data->id = $cohortid;
+        }
+        $data->name = $params['name'];
+        $data->idnumber = $params['idnumber'];
+        $data->description = clean_text($params['description'], FORMAT_HTML);
+        $data->descriptionformat = FORMAT_HTML;
+        $data->contextid = $context->id;
+
+        return $data;
+    }
+
+    /**
+     * Rollback transaction and normalize exception response for cohort_action.
+     *
+     * @param \moodle_transaction $transaction
+     * @param \Throwable $e
+     * @return array
+     * @throws \Throwable
+     */
+    private static function handle_cohort_action_exception(\moodle_transaction $transaction, \Throwable $e): array {
+        try {
+            $transaction->rollback($e);
+        } catch (\Throwable $rollbackex) {
+            if ($rollbackex !== $e) {
+                throw $rollbackex;
+            }
+        }
+        if ($e instanceof \required_capability_exception) {
+            throw $e;
+        }
+        debugging($e->getMessage(), DEBUG_DEVELOPER);
+
+        return ['success' => false, 'message' => $e->getMessage(), 'affectedcount' => 0];
     }
 
     /**
@@ -323,95 +395,200 @@ class cohorts extends external_api {
         ]);
 
         $cohort = cohort_repository::get_cohort_strict($params['cohortid']);
-        $context = \context::instance_by_id($cohort->contextid, IGNORE_MISSING) ?: context_system::instance();
+        $context = \context::instance_by_id($cohort->contextid, IGNORE_MISSING);
+        if (!$context) {
+            $context = context_system::instance();
+        }
         self::validate_context($context);
         require_capability('moodle/cohort:view', $context);
 
         // Security TD-DATA-001: Server-side bounded pagination with ceiling of 500.
         $offset = max(0, (int)$params['limitfrom']);
-        $reqlimit = (int)$params['limitnum'];
-        $limit = ($reqlimit > 0 && $reqlimit <= 500) ? $reqlimit : 200;
+        $limit = self::resolve_cohort_member_limit((int)$params['limitnum']);
 
         // Cursos sincronizados (acotados a 100).
         $coursesrecords = cohort_repository::get_cohort_synced_courses($cohort->id, 0, 100);
-
         // Miembros de la cohorte con límite y offset.
         $membersrecords = cohort_repository::get_cohort_members($cohort->id, $offset, $limit);
 
         $memberids = array_keys($membersrecords);
         $progressdata = cohort_repository::get_cohort_members_progress_data($memberids, array_values($coursesrecords));
-
         $canviewemail = is_siteadmin() || has_capability('moodle/site:viewuseridentity', $context);
 
-        $members = [];
-        $coursecount = count($coursesrecords);
+        $members = self::format_cohort_members($membersrecords, $coursesrecords, $progressdata, $canviewemail);
+        $courses = self::format_cohort_courses($coursesrecords, $membersrecords, $progressdata);
 
-        foreach ($membersrecords as $u) {
-            $u->firstnamephonetic = $u->firstnamephonetic ?? '';
-            $u->lastnamephonetic = $u->lastnamephonetic ?? '';
-            $u->middlename = $u->middlename ?? '';
-            $u->alternatename = $u->alternatename ?? '';
-            $u->email = $u->email ?? '';
-            $u->lastaccess = $u->lastaccess ?? 0;
-            $u->suspended = $u->suspended ?? 0;
-
-            $usercourseprogress = [];
-            $totalprogress = 0;
-
-            foreach ($coursesrecords as $c) {
-                $progval = $progressdata[$u->id][$c->id] ?? 0;
-                $totalprogress += $progval;
-
-                $usercourseprogress[] = [
-                    'courseid' => (int)$c->id,
-                    'progress' => $progval,
-                ];
-            }
-
-            $progress = $coursecount > 0 ? (int)round($totalprogress / $coursecount) : 0;
-
-            $members[] = [
-                'id' => (int)$u->id,
-                'fullname' => fullname($u),
-                'email' => $canviewemail ? (string)$u->email : '',
-                'lastaccess' => (int)$u->lastaccess,
-                'suspended' => (int)$u->suspended,
-                'progress' => $progress,
-                'course_progresses' => $usercourseprogress,
-            ];
+        $overallprogress = 0;
+        if (!empty($coursesrecords) && !empty($membersrecords)) {
+            $overallprogress = (int)round(array_sum(array_column($members, 'progress')) / count($membersrecords));
         }
-
-        $courses = [];
-        $membercount = count($membersrecords);
-        foreach ($coursesrecords as $c) {
-            $coursetotalprogress = 0;
-            foreach ($membersrecords as $u) {
-                $coursetotalprogress += ($progressdata[$u->id][$c->id] ?? 0);
-            }
-            $courseprogress = $membercount > 0 ? (int)round($coursetotalprogress / $membercount) : 0;
-
-            $courses[] = [
-                'id' => (int)$c->id,
-                'fullname' => (string)$c->fullname,
-                'shortname' => (string)$c->shortname,
-                'enrolid' => (int)$c->enrolid,
-                'enrolledcount' => (int)($c->enrolledcount ?? 0),
-                'progress' => $courseprogress,
-            ];
-        }
-
-        $overallprogress = ($coursecount > 0 && $membercount > 0)
-            ? (int)round(array_sum(array_column($members, 'progress')) / $membercount)
-            : 0;
 
         return [
-            'id' => (int)$cohort->id,
-            'name' => (string)$cohort->name,
-            'idnumber' => (string)$cohort->idnumber,
+            'id'          => (int)$cohort->id,
+            'name'        => (string)$cohort->name,
+            'idnumber'    => (string)$cohort->idnumber,
             'description' => (string)$cohort->description,
-            'progress' => $overallprogress,
-            'members' => $members,
-            'courses' => $courses,
+            'progress'    => $overallprogress,
+            'members'     => $members,
+            'courses'     => $courses,
+        ];
+    }
+
+    /**
+     * Resolve bounded pagination limit for cohort member listing.
+     *
+     * @param int $reqlimit
+     * @return int
+     */
+    private static function resolve_cohort_member_limit(int $reqlimit): int {
+        if ($reqlimit > 0 && $reqlimit <= 500) {
+            return $reqlimit;
+        }
+
+        return 200;
+    }
+
+    /**
+     * Format cohort member records with per-course and average progress.
+     *
+     * @param array $membersrecords
+     * @param array $coursesrecords
+     * @param array $progressdata
+     * @param bool $canviewemail
+     * @return array
+     */
+    private static function format_cohort_members(
+        array $membersrecords,
+        array $coursesrecords,
+        array $progressdata,
+        bool $canviewemail
+    ): array {
+        $members = [];
+        foreach ($membersrecords as $u) {
+            $members[] = self::format_single_cohort_member($u, $coursesrecords, $progressdata, $canviewemail);
+        }
+
+        return $members;
+    }
+
+    /**
+     * Format a single cohort member entry.
+     *
+     * @param \stdClass $u
+     * @param array $coursesrecords
+     * @param array $progressdata
+     * @param bool $canviewemail
+     * @return array
+     */
+    private static function format_single_cohort_member(
+        \stdClass $u,
+        array $coursesrecords,
+        array $progressdata,
+        bool $canviewemail
+    ): array {
+        $u = self::normalize_cohort_user_record($u);
+        $usercourseprogress = [];
+        $totalprogress = 0;
+        $coursecount = count($coursesrecords);
+
+        foreach ($coursesrecords as $c) {
+            $progval = isset($progressdata[$u->id][$c->id]) ? $progressdata[$u->id][$c->id] : 0;
+            $totalprogress += $progval;
+            $usercourseprogress[] = [
+                'courseid' => (int)$c->id,
+                'progress' => $progval,
+            ];
+        }
+
+        $progress = $coursecount > 0 ? (int)round($totalprogress / $coursecount) : 0;
+        $email = $canviewemail ? (string)$u->email : '';
+
+        return [
+            'id'                => (int)$u->id,
+            'fullname'          => fullname($u),
+            'email'             => $email,
+            'lastaccess'        => (int)$u->lastaccess,
+            'suspended'         => (int)$u->suspended,
+            'progress'          => $progress,
+            'course_progresses' => $usercourseprogress,
+        ];
+    }
+
+    /**
+     * Ensure optional Moodle user fields exist before calling fullname().
+     *
+     * @param \stdClass $user
+     * @return \stdClass
+     */
+    private static function normalize_cohort_user_record(\stdClass $user): \stdClass {
+        $stringfields = ['firstnamephonetic', 'lastnamephonetic', 'middlename', 'alternatename', 'email'];
+        foreach ($stringfields as $field) {
+            if (!isset($user->$field)) {
+                $user->$field = '';
+            }
+        }
+        if (!isset($user->lastaccess)) {
+            $user->lastaccess = 0;
+        }
+        if (!isset($user->suspended)) {
+            $user->suspended = 0;
+        }
+
+        return $user;
+    }
+
+    /**
+     * Format cohort synced course records with member completion averages.
+     *
+     * @param array $coursesrecords
+     * @param array $membersrecords
+     * @param array $progressdata
+     * @return array
+     */
+    private static function format_cohort_courses(
+        array $coursesrecords,
+        array $membersrecords,
+        array $progressdata
+    ): array {
+        $courses = [];
+        foreach ($coursesrecords as $c) {
+            $courses[] = self::format_single_cohort_course($c, $membersrecords, $progressdata);
+        }
+
+        return $courses;
+    }
+
+    /**
+     * Format a single synced course entry with average member progress.
+     *
+     * @param \stdClass $c
+     * @param array $membersrecords
+     * @param array $progressdata
+     * @return array
+     */
+    private static function format_single_cohort_course(
+        \stdClass $c,
+        array $membersrecords,
+        array $progressdata
+    ): array {
+        $membercount = count($membersrecords);
+        $coursetotalprogress = 0;
+        foreach ($membersrecords as $u) {
+            if (isset($progressdata[$u->id][$c->id])) {
+                $coursetotalprogress += $progressdata[$u->id][$c->id];
+            }
+        }
+
+        $courseprogress = $membercount > 0 ? (int)round($coursetotalprogress / $membercount) : 0;
+        $enrolledcount = isset($c->enrolledcount) ? (int)$c->enrolledcount : 0;
+
+        return [
+            'id'            => (int)$c->id,
+            'fullname'      => (string)$c->fullname,
+            'shortname'     => (string)$c->shortname,
+            'enrolid'       => (int)$c->enrolid,
+            'enrolledcount' => $enrolledcount,
+            'progress'      => $courseprogress,
         ];
     }
 

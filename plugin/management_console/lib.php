@@ -43,12 +43,39 @@ function tool_management_console_pluginfile(
     $forcedownload,
     array $options = []
 ) {
-    global $USER;
-
     if ($context->contextlevel != CONTEXT_SYSTEM) {
         return false;
     }
 
+    if (!tool_management_console_authenticate_pluginfile($context)) {
+        return false;
+    }
+
+    if ($filearea !== 'feedback_screenshot') {
+        return false;
+    }
+
+    $itemid = (int)array_shift($args);
+    if (!tool_management_console_can_access_feedback($context, $itemid)) {
+        return false;
+    }
+
+    $file = tool_management_console_resolve_feedback_file($context, $filearea, $itemid, $args);
+    if (!$file) {
+        return false;
+    }
+
+    send_stored_file($file, 86400, 0, $forcedownload, $options);
+    return true;
+}
+
+/**
+ * Authenticates the current user or webservice session and verifies base access capability.
+ *
+ * @param \context $context System context.
+ * @return bool True when authenticated and authorized, false otherwise.
+ */
+function tool_management_console_authenticate_pluginfile(\context $context): bool {
     // When accessed via webservice token (NO_MOODLE_COOKIES / WS_SERVER), session cookies are absent.
     if (defined('WS_SERVER') || defined('NO_MOODLE_COOKIES')) {
         if (!isloggedin() || isguestuser()) {
@@ -58,40 +85,60 @@ function tool_management_console_pluginfile(
         require_login();
     }
     require_capability('tool/management_console:access', $context);
+    return true;
+}
 
-    if ($filearea !== 'feedback_screenshot') {
-        return false;
-    }
-
-    $itemid = (int)array_shift($args);
+/**
+ * Checks whether the current user can access the feedback screenshot for the given ticket ID.
+ *
+ * @param \context $context System context.
+ * @param int $itemid Feedback ticket ID.
+ * @return bool True if the ticket exists and the user is authorized.
+ */
+function tool_management_console_can_access_feedback(\context $context, int $itemid): bool {
+    global $USER;
 
     $feedback = \tool_management_console\repository\feedback_repository::get_by_id($itemid);
     if (!$feedback) {
         return false;
     }
     $canmanage = has_capability('tool/management_console:manage_feedback', $context) || is_siteadmin($USER);
-    if ((int)$feedback->userid !== (int)$USER->id && !$canmanage) {
-        return false;
-    }
+    return (int)$feedback->userid === (int)$USER->id || $canmanage;
+}
 
+/**
+ * Resolves the stored feedback screenshot file, falling back to the first file in the ticket area.
+ *
+ * @param \context $context System context.
+ * @param string $filearea File area name.
+ * @param int $itemid Feedback ticket ID.
+ * @param array $args Remaining path and filename segments.
+ * @return \stored_file|null Stored file or null if not found.
+ */
+function tool_management_console_resolve_feedback_file(
+    \context $context,
+    string $filearea,
+    int $itemid,
+    array $args
+): ?\stored_file {
     $filename = array_pop($args);
     $filepath = $args ? '/' . implode('/', $args) . '/' : '/';
 
     $fs = get_file_storage();
     $file = $fs->get_file($context->id, 'tool_management_console', $filearea, $itemid, $filepath, $filename);
-
-    if (!$file || $file->is_directory()) {
-        // Fallback: look for any stored file in this feedback area for the ticket.
-        $files = $fs->get_area_files($context->id, 'tool_management_console', $filearea, $itemid, 'itemid', false);
-        if (!empty($files)) {
-            $file = reset($files);
-        }
+    if ($file && !$file->is_directory()) {
+        return $file;
     }
 
-    if (!$file || $file->is_directory()) {
-        return false;
+    // Fallback: look for any stored file in this feedback area for the ticket.
+    $files = $fs->get_area_files($context->id, 'tool_management_console', $filearea, $itemid, 'itemid', false);
+    if (empty($files)) {
+        return null;
     }
 
-    send_stored_file($file, 86400, 0, $forcedownload, $options);
-    return true;
+    $fallback = reset($files);
+    if (!$fallback || $fallback->is_directory()) {
+        return null;
+    }
+    return $fallback;
 }

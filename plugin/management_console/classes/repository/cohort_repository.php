@@ -224,46 +224,10 @@ class cohort_repository {
         $cohortids = array_values(array_unique(array_map('intval', $cohortids)));
         [$insql, $inparams] = $DB->get_in_or_equal($cohortids, SQL_PARAMS_NAMED, 'coh');
 
-        // Fetch synced courses for all specified cohorts.
-        $sqlsynced = "
-            SELECT e.id AS enrolid, e.customint1 AS cohortid, c.id AS courseid, c.*
-              FROM {course} c
-              JOIN {enrol} e ON e.courseid = c.id
-             WHERE e.enrol = 'cohort' AND e.customint1 $insql
-        ";
-        $syncedrecords = $DB->get_records_sql($sqlsynced, $inparams);
+        [$cohortcourses, $allcoursesrecords] = self::fetch_cohort_synced_courses_grouped($insql, $inparams);
+        [$cohortmembers, $alluserids] = self::fetch_cohort_members_grouped($insql, $inparams);
 
-        // Fetch members for all specified cohorts.
-        $sqlmembers = "
-            SELECT cm.id, cm.cohortid, cm.userid
-              FROM {cohort_members} cm
-              JOIN {user} u ON u.id = cm.userid
-             WHERE cm.cohortid $insql AND u.deleted = 0
-        ";
-        $memberrecords = $DB->get_records_sql($sqlmembers, $inparams);
-
-        $cohortcourses = [];
-        $allcoursesrecords = [];
-        foreach ($syncedrecords as $r) {
-            $cid = (int)$r->id;
-            $cohortcourses[$r->cohortid][$cid] = $r;
-            $allcoursesrecords[$cid] = $r;
-        }
-
-        $cohortmembers = [];
-        $alluserids = [];
-        foreach ($memberrecords as $m) {
-            $uid = (int)$m->userid;
-            $cohortmembers[$m->cohortid][$uid] = $uid;
-            $alluserids[$uid] = $uid;
-        }
-
-        // Initialize all cohorts with 0 progress.
-        $progressmap = [];
-        foreach ($cohortids as $cid) {
-            $progressmap[$cid] = 0;
-        }
-
+        $progressmap = array_fill_keys($cohortids, 0);
         if (empty($alluserids) || empty($allcoursesrecords)) {
             return $progressmap;
         }
@@ -274,27 +238,100 @@ class cohort_repository {
         );
 
         foreach ($cohortids as $cid) {
-            $courses = $cohortcourses[$cid] ?? [];
-            $members = $cohortmembers[$cid] ?? [];
-
-            if (empty($courses) || empty($members)) {
-                $progressmap[$cid] = 0;
-                continue;
-            }
-
-            $total = 0;
-            $pairs = 0;
-            foreach ($members as $uid) {
-                foreach ($courses as $courseid => $crec) {
-                    $total += $progressdata[$uid][$courseid] ?? 0;
-                    $pairs++;
-                }
-            }
-
-            $progressmap[$cid] = $pairs > 0 ? (int)round($total / $pairs) : 0;
+            $progressmap[$cid] = self::compute_single_cohort_progress(
+                $cohortcourses,
+                $cohortmembers,
+                $cid,
+                $progressdata
+            );
         }
 
         return $progressmap;
+    }
+
+    /**
+     * Fetch synced courses grouped by cohort ID and deduplicated across cohorts.
+     *
+     * @param string $insql Parameterized IN SQL fragment.
+     * @param array $inparams Named SQL parameters.
+     * @return array Tuple of [$cohortcourses, $allcoursesrecords].
+     */
+    private static function fetch_cohort_synced_courses_grouped(string $insql, array $inparams): array {
+        global $DB;
+        $sqlsynced = "
+            SELECT e.id AS enrolid, e.customint1 AS cohortid, c.id AS courseid, c.*
+              FROM {course} c
+              JOIN {enrol} e ON e.courseid = c.id
+             WHERE e.enrol = 'cohort' AND e.customint1 $insql
+        ";
+        $syncedrecords = $DB->get_records_sql($sqlsynced, $inparams);
+
+        $cohortcourses = [];
+        $allcoursesrecords = [];
+        foreach ($syncedrecords as $r) {
+            $cid = (int)$r->id;
+            $cohortcourses[$r->cohortid][$cid] = $r;
+            $allcoursesrecords[$cid] = $r;
+        }
+        return [$cohortcourses, $allcoursesrecords];
+    }
+
+    /**
+     * Fetch active cohort members grouped by cohort ID and deduplicated globally.
+     *
+     * @param string $insql Parameterized IN SQL fragment.
+     * @param array $inparams Named SQL parameters.
+     * @return array Tuple of [$cohortmembers, $alluserids].
+     */
+    private static function fetch_cohort_members_grouped(string $insql, array $inparams): array {
+        global $DB;
+        $sqlmembers = "
+            SELECT cm.id, cm.cohortid, cm.userid
+              FROM {cohort_members} cm
+              JOIN {user} u ON u.id = cm.userid
+             WHERE cm.cohortid $insql AND u.deleted = 0
+        ";
+        $memberrecords = $DB->get_records_sql($sqlmembers, $inparams);
+
+        $cohortmembers = [];
+        $alluserids = [];
+        foreach ($memberrecords as $m) {
+            $uid = (int)$m->userid;
+            $cohortmembers[$m->cohortid][$uid] = $uid;
+            $alluserids[$uid] = $uid;
+        }
+        return [$cohortmembers, $alluserids];
+    }
+
+    /**
+     * Compute aggregate progress percentage for a single cohort.
+     *
+     * @param array $cohortcourses Map of cohort ID => [courseid => course].
+     * @param array $cohortmembers Map of cohort ID => [userid => userid].
+     * @param int $cid Cohort ID.
+     * @param array $progressdata Precalculated user-course progress map.
+     * @return int Average progress percentage (0-100).
+     */
+    private static function compute_single_cohort_progress(
+        array $cohortcourses,
+        array $cohortmembers,
+        int $cid,
+        array $progressdata
+    ): int {
+        if (empty($cohortcourses[$cid]) || empty($cohortmembers[$cid])) {
+            return 0;
+        }
+
+        $total = 0;
+        $pairs = 0;
+        foreach ($cohortmembers[$cid] as $uid) {
+            foreach ($cohortcourses[$cid] as $courseid => $crec) {
+                $total += isset($progressdata[$uid][$courseid]) ? $progressdata[$uid][$courseid] : 0;
+                $pairs++;
+            }
+        }
+
+        return (int)round($total / $pairs);
     }
 
     /**
@@ -312,71 +349,140 @@ class cohort_repository {
 
         require_once($CFG->libdir . '/completionlib.php');
 
-        $courseids = array_map(function ($c) {
+        $courseids = array_map(static function ($c): int {
             return (int)$c->id;
         }, $coursesrecords);
         [$inusql, $inuparams] = $DB->get_in_or_equal($userids, SQL_PARAMS_NAMED, 'u');
         [$incsql, $incparams] = $DB->get_in_or_equal($courseids, SQL_PARAMS_NAMED, 'c');
         $sqlparams = array_merge($inuparams, $incparams);
 
-        // Course completions (100%).
+        $completedmap = self::fetch_cohort_course_completions_map($inusql, $incsql, $sqlparams);
+        [$trackablebycourse, $alltrackablecmids] = self::collect_cohort_trackable_activities($coursesrecords);
+        $cmcompletedcounts = self::fetch_cohort_cm_completion_counts(
+            $inusql,
+            $inuparams,
+            array_keys($alltrackablecmids)
+        );
+
+        $result = [];
+        foreach ($userids as $uid) {
+            $result[$uid] = [];
+            foreach ($courseids as $cid) {
+                $result[$uid][$cid] = self::resolve_user_course_progress(
+                    (int)$uid,
+                    $cid,
+                    $completedmap,
+                    $trackablebycourse,
+                    $cmcompletedcounts
+                );
+            }
+        }
+
+        return $result;
+    }
+
+    /**
+     * Fetch course completion map keyed by "userid-courseid".
+     *
+     * @param string $inusql Parameterized IN clause for user IDs.
+     * @param string $incsql Parameterized IN clause for course IDs.
+     * @param array $sqlparams Combined SQL parameters.
+     * @return array Map of "userid-courseid" => 100.
+     */
+    private static function fetch_cohort_course_completions_map(
+        string $inusql,
+        string $incsql,
+        array $sqlparams
+    ): array {
+        global $DB;
         $sqlcompletions = "
             SELECT " . $DB->sql_concat('cc.userid', "'-'", 'cc.course') . " AS u_c, 100 AS progress
               FROM {course_completions} cc
              WHERE cc.userid $inusql AND cc.course $incsql AND cc.timecompleted > 0
         ";
-        $completedmap = $DB->get_records_sql_menu($sqlcompletions, $sqlparams) ?: [];
+        return $DB->get_records_sql_menu($sqlcompletions, $sqlparams) ?: [];
+    }
 
-        // Trackable activities by course.
+    /**
+     * Collect trackable activity counts and CM IDs for a list of course records.
+     *
+     * @param array $coursesrecords Array of course objects.
+     * @return array Tuple of [$trackablebycourse, $alltrackablecmids].
+     */
+    private static function collect_cohort_trackable_activities(array $coursesrecords): array {
         $trackablebycourse = [];
         $alltrackablecmids = [];
         foreach ($coursesrecords as $c) {
             $cinfo = \tool_management_console\moodle_version_helper::get_completion_info($c);
-            if ($cinfo->is_enabled()) {
-                $acts = $cinfo->get_activities();
-                $trackablebycourse[$c->id] = count($acts);
-                foreach (array_keys($acts) as $cmid) {
-                    $alltrackablecmids[$cmid] = $c->id;
-                }
-            } else {
+            if (!$cinfo->is_enabled()) {
                 $trackablebycourse[$c->id] = 0;
+                continue;
+            }
+            $acts = $cinfo->get_activities();
+            $trackablebycourse[$c->id] = count($acts);
+            foreach (array_keys($acts) as $cmid) {
+                $alltrackablecmids[$cmid] = $c->id;
             }
         }
+        return [$trackablebycourse, $alltrackablecmids];
+    }
 
-        // Module completions in batch.
-        $cmcompletedcounts = [];
-        if (!empty($alltrackablecmids)) {
-            [$incmsql, $incmparams] = $DB->get_in_or_equal(array_keys($alltrackablecmids), SQL_PARAMS_NAMED, 'cm');
-            $cmparams = array_merge($inuparams, $incmparams);
-            $sqlcm = "
-                SELECT " . $DB->sql_concat('cmc.userid', "'-'", 'cm.course') . " AS u_c,
-                       COUNT(DISTINCT cmc.coursemoduleid) AS completed_count
-                  FROM {course_modules_completion} cmc
-                  JOIN {course_modules} cm ON cm.id = cmc.coursemoduleid
-                 WHERE cmc.userid $inusql AND cmc.coursemoduleid $incmsql AND cmc.completionstate IN (1, 2)
-              GROUP BY cmc.userid, cm.course
-            ";
-            $cmcompletedcounts = $DB->get_records_sql_menu($sqlcm, $cmparams) ?: [];
+    /**
+     * Fetch completed course module counts grouped by "userid-courseid".
+     *
+     * @param string $inusql Parameterized IN clause for user IDs.
+     * @param array $inuparams User SQL parameters.
+     * @param array $cmids Trackable course module IDs.
+     * @return array Map of "userid-courseid" => completed count.
+     */
+    private static function fetch_cohort_cm_completion_counts(
+        string $inusql,
+        array $inuparams,
+        array $cmids
+    ): array {
+        global $DB;
+        if (empty($cmids)) {
+            return [];
         }
+        [$incmsql, $incmparams] = $DB->get_in_or_equal($cmids, SQL_PARAMS_NAMED, 'cm');
+        $cmparams = array_merge($inuparams, $incmparams);
+        $sqlcm = "
+            SELECT " . $DB->sql_concat('cmc.userid', "'-'", 'cm.course') . " AS u_c,
+                   COUNT(DISTINCT cmc.coursemoduleid) AS completed_count
+              FROM {course_modules_completion} cmc
+              JOIN {course_modules} cm ON cm.id = cmc.coursemoduleid
+             WHERE cmc.userid $inusql AND cmc.coursemoduleid $incmsql AND cmc.completionstate IN (1, 2)
+          GROUP BY cmc.userid, cm.course
+        ";
+        return $DB->get_records_sql_menu($sqlcm, $cmparams) ?: [];
+    }
 
-        // Build result map: [userid => [courseid => progress]].
-        $result = [];
-        foreach ($userids as $uid) {
-            $result[$uid] = [];
-            foreach ($courseids as $cid) {
-                $key = $uid . '-' . $cid;
-                if (isset($completedmap[$key])) {
-                    $result[$uid][$cid] = 100;
-                } else if (!empty($trackablebycourse[$cid])) {
-                    $cmdone = isset($cmcompletedcounts[$key]) ? (int)$cmcompletedcounts[$key] : 0;
-                    $result[$uid][$cid] = (int)round(($cmdone / $trackablebycourse[$cid]) * 100);
-                } else {
-                    $result[$uid][$cid] = 0;
-                }
-            }
+    /**
+     * Resolve progress percentage for a single user-course pair.
+     *
+     * @param int $uid User ID.
+     * @param int $cid Course ID.
+     * @param array $completedmap Course completions map.
+     * @param array $trackablebycourse Trackable activity counts per course.
+     * @param array $cmcompletedcounts Completed activity counts per user-course.
+     * @return int Progress percentage (0-100).
+     */
+    private static function resolve_user_course_progress(
+        int $uid,
+        int $cid,
+        array $completedmap,
+        array $trackablebycourse,
+        array $cmcompletedcounts
+    ): int {
+        $key = $uid . '-' . $cid;
+        if (isset($completedmap[$key])) {
+            return 100;
         }
-
-        return $result;
+        if (empty($trackablebycourse[$cid])) {
+            return 0;
+        }
+        $cmdone = isset($cmcompletedcounts[$key]) ? (int)$cmcompletedcounts[$key] : 0;
+        return (int)round(($cmdone / $trackablebycourse[$cid]) * 100);
     }
 
     /**

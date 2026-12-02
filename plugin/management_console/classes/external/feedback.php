@@ -257,19 +257,35 @@ class feedback extends external_api {
         $items = [];
         $fs = get_file_storage();
         foreach ($records as $r) {
-            $item = (array)$r;
-            $item['userfullname'] = trim(($r->firstname ?? '') . ' ' . ($r->lastname ?? ''));
-            $item['useremail']    = $r->email ?? '';
-            if (!empty($r->screenshotfileid)) {
-                $item['screenshoturl'] = self::get_screenshot_url($context, $r, $fs);
-            }
-            $items[] = $item;
+            $items[] = self::format_feedback_ticket($r, $context, $fs);
         }
 
         return [
             'items' => $items,
             'total' => $total,
         ];
+    }
+
+    /**
+     * Format a single feedback ticket record for external API output.
+     *
+     * @param \stdClass $record
+     * @param \context $context
+     * @param \file_storage $fs
+     * @return array
+     */
+    private static function format_feedback_ticket(\stdClass $record, \context $context, \file_storage $fs): array {
+        $firstname = isset($record->firstname) ? $record->firstname : '';
+        $lastname = isset($record->lastname) ? $record->lastname : '';
+
+        $item = (array)$record;
+        $item['userfullname'] = trim($firstname . ' ' . $lastname);
+        $item['useremail'] = isset($record->email) ? $record->email : '';
+        if (!empty($record->screenshotfileid)) {
+            $item['screenshoturl'] = self::get_screenshot_url($context, $record, $fs);
+        }
+
+        return $item;
     }
 
     /**

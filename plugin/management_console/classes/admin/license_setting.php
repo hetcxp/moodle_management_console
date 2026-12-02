@@ -94,12 +94,35 @@ class license_setting extends admin_setting {
         $siteid = license_manager::get_site_identifier();
         $license = license_manager::get_license_info();
         $hasstoredkey = !empty(get_config('tool_management_console', 'license_key'));
-        $removelicenseurl = new moodle_url('/admin/tool/management_console/license.php');
+        $isvalid = !empty($license['valid']);
 
-        $content = '';
+        $content = $this->render_site_identifier_card($siteid);
+        $content .= $this->render_license_status_card($license);
+        $content .= $this->render_activation_card($data, $isvalid);
+        if ($hasstoredkey) {
+            $content .= $this->render_remove_license_card();
+        }
 
-        // 1. Site Identifier Card.
-        $content .= html_writer::start_div('card mb-3');
+        return format_admin_setting(
+            $this,
+            $this->visiblename,
+            $content,
+            $this->description,
+            false,
+            '',
+            null,
+            $query
+        );
+    }
+
+    /**
+     * Render the site identifier card with copy-to-clipboard button.
+     *
+     * @param string $siteid Site identifier string.
+     * @return string HTML output.
+     */
+    private function render_site_identifier_card(string $siteid): string {
+        $content = html_writer::start_div('card mb-3');
         $content .= html_writer::start_div('card-header font-weight-bold');
         $content .= get_string('license_site_id', 'tool_management_console');
         $content .= html_writer::end_div();
@@ -126,51 +149,30 @@ class license_setting extends admin_setting {
             'type' => 'button',
             'onclick' => $copyjs,
         ]);
-        $content .= html_writer::end_div(); // Input-group-append.
-        $content .= html_writer::end_div(); // Input-group.
-        $content .= html_writer::end_div(); // Card-body.
-        $content .= html_writer::end_div(); // Card.
+        $content .= html_writer::end_div();
+        $content .= html_writer::end_div();
+        $content .= html_writer::end_div();
+        $content .= html_writer::end_div();
+        return $content;
+    }
 
-        // 2. Current License Status Card.
-        $content .= html_writer::start_div('card mb-3');
+    /**
+     * Render the current license status summary card.
+     *
+     * @param array $license Normalised license status dictionary.
+     * @return string HTML output.
+     */
+    private function render_license_status_card(array $license): string {
+        $isvalid = !empty($license['valid']);
+        $content = html_writer::start_div('card mb-3');
         $content .= html_writer::start_div('card-header font-weight-bold d-flex justify-content-between align-items-center');
         $content .= html_writer::span(get_string('license_details', 'tool_management_console'));
-        if (!empty($license['valid'])) {
-            $content .= html_writer::span(
-                get_string('license_status_active', 'tool_management_console'),
-                'badge bg-success text-white'
-            );
-        } else {
-            $statuslabel = get_string('license_status_' . ($license['status'] ?? 'missing'), 'tool_management_console');
-            $content .= html_writer::span($statuslabel, 'badge bg-warning text-dark');
-        }
-        $content .= html_writer::end_div(); // Card-header.
+        $content .= $this->render_status_badge($license, $isvalid);
+        $content .= html_writer::end_div();
         $content .= html_writer::start_div('card-body');
 
-        if (!empty($license['valid'])) {
-            $content .= html_writer::start_tag('table', ['class' => 'table table-bordered mb-0']);
-            $content .= html_writer::start_tag('tbody');
-
-            $clientth = html_writer::tag('th', get_string('license_client', 'tool_management_console'), ['style' => 'width:30%']);
-            $content .= html_writer::tag('tr', $clientth . html_writer::tag('td', s($license['client_name'] ?? '')));
-
-            $tierth = html_writer::tag('th', get_string('license_tier', 'tool_management_console'));
-            $content .= html_writer::tag('tr', $tierth . html_writer::tag('td', s(strtoupper($license['tier'] ?? ''))));
-
-            $idth = html_writer::tag('th', get_string('license_id', 'tool_management_console'));
-            $idval = html_writer::tag('code', s($license['license_id'] ?? ''));
-            $content .= html_writer::tag('tr', $idth . html_writer::tag('td', $idval));
-
-            $expth = html_writer::tag('th', get_string('license_expires', 'tool_management_console'));
-            $expiresformatted = !empty($license['expires_at']) ? userdate($license['expires_at']) : '-';
-            $content .= html_writer::tag('tr', $expth . html_writer::tag('td', $expiresformatted));
-
-            $daysth = html_writer::tag('th', get_string('license_days_remaining', 'tool_management_console'));
-            $daysleft = ($license['days_left'] ?? 0) . ' ' . get_string('license_days', 'tool_management_console');
-            $content .= html_writer::tag('tr', $daysth . html_writer::tag('td', $daysleft));
-
-            $content .= html_writer::end_tag('tbody');
-            $content .= html_writer::end_tag('table');
+        if ($isvalid) {
+            $content .= $this->render_license_details_table($license);
         } else {
             $content .= html_writer::tag(
                 'p',
@@ -178,19 +180,89 @@ class license_setting extends admin_setting {
                 ['class' => 'text-muted mb-0']
             );
         }
-        $content .= html_writer::end_div(); // Card-body.
-        $content .= html_writer::end_div(); // Card.
+        $content .= html_writer::end_div();
+        $content .= html_writer::end_div();
+        return $content;
+    }
 
-        // 3. License Activation / Update Card.
-        $content .= html_writer::start_div('card mb-3');
-        $content .= html_writer::start_div('card-header font-weight-bold');
-        $cardtitle = !empty($license['valid']) ?
+    /**
+     * Render status badge span for active or inactive license states.
+     *
+     * @param array $license Normalised license dictionary.
+     * @param bool $isvalid Whether the license is currently valid.
+     * @return string HTML badge span.
+     */
+    private function render_status_badge(array $license, bool $isvalid): string {
+        if ($isvalid) {
+            return html_writer::span(
+                get_string('license_status_active', 'tool_management_console'),
+                'badge bg-success text-white'
+            );
+        }
+        $status = isset($license['status']) ? $license['status'] : 'missing';
+        $statuslabel = get_string('license_status_' . $status, 'tool_management_console');
+        return html_writer::span($statuslabel, 'badge bg-warning text-dark');
+    }
+
+    /**
+     * Render table rows for an active license.
+     *
+     * @param array $license Validated license details.
+     * @return string HTML table markup.
+     */
+    private function render_license_details_table(array $license): string {
+        $clientname = $this->read_string_field($license, 'client_name');
+        $tier = strtoupper($this->read_string_field($license, 'tier'));
+        $licenseid = $this->read_string_field($license, 'license_id');
+        $expiresformatted = !empty($license['expires_at']) ? userdate($license['expires_at']) : '-';
+        $daysvalue = isset($license['days_left']) ? $license['days_left'] : 0;
+        $daysleft = $daysvalue . ' ' . get_string('license_days', 'tool_management_console');
+
+        $rows = [
+            ['key' => 'license_client', 'val' => s($clientname), 'thattrs' => ['style' => 'width:30%']],
+            ['key' => 'license_tier', 'val' => s($tier), 'thattrs' => []],
+            ['key' => 'license_id', 'val' => html_writer::tag('code', s($licenseid)), 'thattrs' => []],
+            ['key' => 'license_expires', 'val' => $expiresformatted, 'thattrs' => []],
+            ['key' => 'license_days_remaining', 'val' => $daysleft, 'thattrs' => []],
+        ];
+
+        $tbody = '';
+        foreach ($rows as $row) {
+            $th = html_writer::tag('th', get_string($row['key'], 'tool_management_console'), $row['thattrs']);
+            $tbody .= html_writer::tag('tr', $th . html_writer::tag('td', $row['val']));
+        }
+
+        return html_writer::tag('table', html_writer::tag('tbody', $tbody), ['class' => 'table table-bordered mb-0']);
+    }
+
+    /**
+     * Safely read an optional string field from an associative array.
+     *
+     * @param array $data Source map.
+     * @param string $key Key to extract.
+     * @return string String value or empty string.
+     */
+    private function read_string_field(array $data, string $key): string {
+        return isset($data[$key]) ? (string)$data[$key] : '';
+    }
+
+    /**
+     * Render the license activation or update textarea card.
+     *
+     * @param mixed $data Submitted setting value.
+     * @param bool $isvalid Whether an active license is currently installed.
+     * @return string HTML output.
+     */
+    private function render_activation_card($data, bool $isvalid): string {
+        $cardtitle = $isvalid ?
             get_string('license_update_title', 'tool_management_console') :
             get_string('license_activate_title', 'tool_management_console');
+
+        $content = html_writer::start_div('card mb-3');
+        $content .= html_writer::start_div('card-header font-weight-bold');
         $content .= $cardtitle;
         $content .= html_writer::end_div();
         $content .= html_writer::start_div('card-body');
-
         $content .= html_writer::tag(
             'label',
             get_string('license_key_input', 'tool_management_console'),
@@ -208,44 +280,41 @@ class license_setting extends admin_setting {
             get_string('license_setting_desc', 'tool_management_console'),
             ['class' => 'form-text text-muted']
         );
-        $content .= html_writer::end_div(); // Card-body.
-        $content .= html_writer::end_div(); // Card.
+        $content .= html_writer::end_div();
+        $content .= html_writer::end_div();
+        return $content;
+    }
 
-        // 4. Remove License Action (formaction to license.php).
-        if ($hasstoredkey) {
-            $content .= html_writer::start_div('card border-danger mb-3');
-            $content .= html_writer::start_div('card-header bg-danger text-white font-weight-bold');
-            $content .= get_string('license_remove', 'tool_management_console');
-            $content .= html_writer::end_div();
-            $content .= html_writer::start_div('card-body');
-            $content .= html_writer::tag(
-                'p',
-                get_string('license_remove_warning', 'tool_management_console'),
-                ['class' => 'text-muted mb-3']
-            );
-            $confirmremove = "return confirm('" .
-                addslashes_js(get_string('license_remove_confirm', 'tool_management_console')) . "');";
-            $content .= html_writer::empty_tag('input', [
-                'type' => 'submit',
-                'name' => 'action',
-                'value' => 'remove',
-                'formaction' => $removelicenseurl->out(false),
-                'class' => 'btn btn-danger',
-                'onclick' => $confirmremove,
-            ]);
-            $content .= html_writer::end_div(); // Card-body.
-            $content .= html_writer::end_div(); // Card.
-        }
+    /**
+     * Render the remove license action card using formaction to license.php.
+     *
+     * @return string HTML output.
+     */
+    private function render_remove_license_card(): string {
+        $removelicenseurl = new moodle_url('/admin/tool/management_console/license.php');
+        $confirmremove = "return confirm('" .
+            addslashes_js(get_string('license_remove_confirm', 'tool_management_console')) . "');";
 
-        return format_admin_setting(
-            $this,
-            $this->visiblename,
-            $content,
-            $this->description,
-            false,
-            '',
-            null,
-            $query
+        $content = html_writer::start_div('card border-danger mb-3');
+        $content .= html_writer::start_div('card-header bg-danger text-white font-weight-bold');
+        $content .= get_string('license_remove', 'tool_management_console');
+        $content .= html_writer::end_div();
+        $content .= html_writer::start_div('card-body');
+        $content .= html_writer::tag(
+            'p',
+            get_string('license_remove_warning', 'tool_management_console'),
+            ['class' => 'text-muted mb-3']
         );
+        $content .= html_writer::empty_tag('input', [
+            'type' => 'submit',
+            'name' => 'action',
+            'value' => 'remove',
+            'formaction' => $removelicenseurl->out(false),
+            'class' => 'btn btn-danger',
+            'onclick' => $confirmremove,
+        ]);
+        $content .= html_writer::end_div();
+        $content .= html_writer::end_div();
+        return $content;
     }
 }

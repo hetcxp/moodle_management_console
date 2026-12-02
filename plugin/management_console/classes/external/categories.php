@@ -231,6 +231,8 @@ class categories extends external_api {
         int $parent = 0,
         string $description = ''
     ): array {
+        global $DB;
+
         $context = context_system::instance();
         self::validate_context($context);
 
@@ -243,152 +245,229 @@ class categories extends external_api {
             'description' => $description,
         ]);
 
-        $affected = 0;
-        $act = $params['action'];
+        $ids = self::resolve_target_category_ids($params);
+        $transaction = $DB->start_delegated_transaction();
+        try {
+            $result = self::dispatch_category_action($params['action'], $params, $ids);
+            $transaction->allow_commit();
+            return $result;
+        } catch (\Throwable $e) {
+            return self::handle_category_action_exception($transaction, $e);
+        }
+    }
+
+    /**
+     * Merge explicit category IDs list with single target category ID.
+     *
+     * @param array $params
+     * @return array
+     */
+    private static function resolve_target_category_ids(array $params): array {
         $ids = $params['categoryids'];
         if ($params['categoryid'] > 0 && !in_array($params['categoryid'], $ids)) {
             $ids[] = $params['categoryid'];
         }
 
-        global $DB;
-        $transaction = $DB->start_delegated_transaction();
-        try {
-            switch ($act) {
-                case 'create':
-                    $parentcontext = ($params['parent'] > 0)
-                        ? \context_coursecat::instance($params['parent'])
-                        : \context_system::instance();
-                    require_capability('moodle/category:manage', $parentcontext);
-                    \tool_management_console\license_manager::require_active_license();
+        return $ids;
+    }
 
-                    if (empty($params['name'])) {
-                        $transaction->allow_commit();
-                        return ['success' => false, 'message' => 'Category name is required', 'affectedcount' => 0];
-                    }
-                    $data = new stdClass();
-                    $data->name = $params['name'];
-                    $data->parent = $params['parent'];
-                    $data->description = clean_text($params['description'], FORMAT_HTML);
-                    $data->descriptionformat = FORMAT_HTML;
-                    $cat = core_course_category::create($data);
-                    $transaction->allow_commit();
-                    return [
-                        'success'       => true,
-                        'message'       => 'Category created with ID ' . $cat->id,
-                        'affectedcount' => 1,
-                    ];
+    /**
+     * Dispatch a validated category action inside the active transaction.
+     *
+     * @param string $act
+     * @param array $params
+     * @param array $ids
+     * @return array
+     */
+    private static function dispatch_category_action(string $act, array $params, array $ids): array {
+        if ($act === 'create') {
+            return self::create_category_action($params);
+        }
+        if ($act === 'edit') {
+            return self::edit_category_action($params);
+        }
+        if ($act === 'hide' || $act === 'show') {
+            $visible = ($act === 'show') ? 1 : 0;
+            $affected = self::set_categories_visibility($ids, $visible);
+            return [
+                'success'       => true,
+                'message'       => "Category action {$act} executed successfully.",
+                'affectedcount' => $affected,
+            ];
+        }
+        if ($act === 'delete') {
+            return self::delete_categories_action($ids);
+        }
 
-                case 'edit':
-                    if (empty($params['categoryid']) || empty($params['name'])) {
-                        $transaction->allow_commit();
-                        return ['success' => false, 'message' => 'categoryid and name are required', 'affectedcount' => 0];
-                    }
-                    require_capability('moodle/category:manage', \context_coursecat::instance($params['categoryid']));
-                    if ($params['parent'] != 0) {
-                        $cat = core_course_category::get($params['categoryid']);
-                        if ($cat->parent != $params['parent']) {
-                            require_capability('moodle/category:manage', \context_coursecat::instance($params['parent']));
-                        }
-                    }
-                    \tool_management_console\license_manager::require_active_license();
+        return ['success' => false, 'message' => 'Unknown action: ' . $act, 'affectedcount' => 0];
+    }
 
-                    $cat = core_course_category::get($params['categoryid']);
-                    $data = new stdClass();
-                    $data->id = $params['categoryid'];
-                    $data->name = $params['name'];
-                    $data->parent = $params['parent'];
-                    $data->description = clean_text($params['description'], FORMAT_HTML);
-                    $data->descriptionformat = FORMAT_HTML;
-                    $cat->update($data);
-                    $transaction->allow_commit();
-                    return [
-                        'success'       => true,
-                        'message'       => 'Category updated successfully',
-                        'affectedcount' => 1,
-                    ];
+    /**
+     * Create a new course category.
+     *
+     * @param array $params
+     * @return array
+     */
+    private static function create_category_action(array $params): array {
+        $parentcontext = ($params['parent'] > 0)
+            ? \context_coursecat::instance($params['parent'])
+            : \context_system::instance();
+        require_capability('moodle/category:manage', $parentcontext);
+        \tool_management_console\license_manager::require_active_license();
 
-                case 'hide':
-                    foreach ($ids as $cid) {
-                        require_capability('moodle/category:manage', \context_coursecat::instance($cid));
-                        \tool_management_console\license_manager::require_active_license();
-                        $cat = core_course_category::get($cid, IGNORE_MISSING);
-                        if ($cat) {
-                            $updatedata = new stdClass();
-                            $updatedata->id = $cid;
-                            $updatedata->visible = 0;
-                            $cat->update($updatedata);
-                            $affected++;
-                        }
-                    }
-                    break;
+        if (empty($params['name'])) {
+            return ['success' => false, 'message' => 'Category name is required', 'affectedcount' => 0];
+        }
 
-                case 'show':
-                    foreach ($ids as $cid) {
-                        require_capability('moodle/category:manage', \context_coursecat::instance($cid));
-                        \tool_management_console\license_manager::require_active_license();
-                        $cat = core_course_category::get($cid, IGNORE_MISSING);
-                        if ($cat) {
-                            $updatedata = new stdClass();
-                            $updatedata->id = $cid;
-                            $updatedata->visible = 1;
-                            $cat->update($updatedata);
-                            $affected++;
-                        }
-                    }
-                    break;
+        $data = new stdClass();
+        $data->name = $params['name'];
+        $data->parent = $params['parent'];
+        $data->description = clean_text($params['description'], FORMAT_HTML);
+        $data->descriptionformat = FORMAT_HTML;
+        $cat = core_course_category::create($data);
 
-                case 'delete':
-                    $undeleted = [];
-                    foreach ($ids as $cid) {
-                        require_capability('moodle/category:manage', \context_coursecat::instance($cid));
-                        \tool_management_console\license_manager::require_active_license();
-                        $cat = core_course_category::get($cid, IGNORE_MISSING);
-                        if ($cat) {
-                            if ($cat->coursecount == 0) {
-                                $cat->delete_full(false);
-                                $affected++;
-                            } else {
-                                $undeleted[] = $cat->name;
-                            }
-                        }
-                    }
-                    if (!empty($undeleted)) {
-                        $transaction->allow_commit();
-                        $warningmsg = 'Acción completada. Las siguientes categorías no se eliminaron porque contienen cursos: '
-                            . implode(', ', $undeleted);
-                        return [
-                            'success'       => true,
-                            'message'       => $warningmsg,
-                            'affectedcount' => $affected,
-                        ];
-                    }
-                    break;
+        return [
+            'success'       => true,
+            'message'       => 'Category created with ID ' . $cat->id,
+            'affectedcount' => 1,
+        ];
+    }
 
-                default:
-                    $transaction->allow_commit();
-                    return ['success' => false, 'message' => 'Unknown action: ' . $act, 'affectedcount' => 0];
+    /**
+     * Modify an existing course category after checking manage capabilities.
+     *
+     * @param array $params
+     * @return array
+     */
+    private static function edit_category_action(array $params): array {
+        if (empty($params['categoryid']) || empty($params['name'])) {
+            return ['success' => false, 'message' => 'categoryid and name are required', 'affectedcount' => 0];
+        }
+
+        self::check_category_edit_permissions($params);
+
+        $cat = core_course_category::get($params['categoryid']);
+        $data = new stdClass();
+        $data->id = $params['categoryid'];
+        $data->name = $params['name'];
+        $data->parent = $params['parent'];
+        $data->description = clean_text($params['description'], FORMAT_HTML);
+        $data->descriptionformat = FORMAT_HTML;
+        $cat->update($data);
+
+        return [
+            'success'       => true,
+            'message'       => 'Category updated successfully',
+            'affectedcount' => 1,
+        ];
+    }
+
+    /**
+     * Enforce manage capabilities on source and destination parent categories and active license.
+     *
+     * @param array $params
+     * @return void
+     */
+    private static function check_category_edit_permissions(array $params): void {
+        require_capability('moodle/category:manage', \context_coursecat::instance($params['categoryid']));
+        if ($params['parent'] != 0) {
+            $cat = core_course_category::get($params['categoryid']);
+            if ($cat->parent != $params['parent']) {
+                require_capability('moodle/category:manage', \context_coursecat::instance($params['parent']));
             }
-            $transaction->allow_commit();
-        } catch (\Throwable $e) {
-            try {
-                $transaction->rollback($e);
-            } catch (\Throwable $rollbackex) {
-                if ($rollbackex !== $e) {
-                    throw $rollbackex;
-                }
+        }
+        \tool_management_console\license_manager::require_active_license();
+    }
+
+    /**
+     * Toggle visibility (hide/show) across target category IDs.
+     *
+     * @param array $ids
+     * @param int $visible
+     * @return int
+     */
+    private static function set_categories_visibility(array $ids, int $visible): int {
+        $affected = 0;
+        foreach ($ids as $cid) {
+            require_capability('moodle/category:manage', \context_coursecat::instance($cid));
+            \tool_management_console\license_manager::require_active_license();
+            $cat = core_course_category::get($cid, IGNORE_MISSING);
+            if (!$cat) {
+                continue;
             }
-            if ($e instanceof \required_capability_exception) {
-                throw $e;
+            $updatedata = new stdClass();
+            $updatedata->id = $cid;
+            $updatedata->visible = $visible;
+            $cat->update($updatedata);
+            $affected++;
+        }
+
+        return $affected;
+    }
+
+    /**
+     * Delete empty target categories and report any skipped categories containing courses.
+     *
+     * @param array $ids
+     * @return array
+     */
+    private static function delete_categories_action(array $ids): array {
+        $affected = 0;
+        $undeleted = [];
+        foreach ($ids as $cid) {
+            require_capability('moodle/category:manage', \context_coursecat::instance($cid));
+            \tool_management_console\license_manager::require_active_license();
+            $cat = core_course_category::get($cid, IGNORE_MISSING);
+            if (!$cat) {
+                continue;
             }
-            debugging($e->getMessage(), DEBUG_DEVELOPER);
-            return ['success' => false, 'message' => $e->getMessage(), 'affectedcount' => 0];
+            if ($cat->coursecount == 0) {
+                $cat->delete_full(false);
+                $affected++;
+            } else {
+                $undeleted[] = $cat->name;
+            }
+        }
+
+        if (!empty($undeleted)) {
+            $warningmsg = 'Acción completada. Las siguientes categorías no se eliminaron porque contienen cursos: '
+                . implode(', ', $undeleted);
+            return [
+                'success'       => true,
+                'message'       => $warningmsg,
+                'affectedcount' => $affected,
+            ];
         }
 
         return [
             'success'       => true,
-            'message'       => "Category action {$act} executed successfully.",
+            'message'       => 'Category action delete executed successfully.',
             'affectedcount' => $affected,
         ];
+    }
+
+    /**
+     * Rollback transaction and normalize exception response for category_action.
+     *
+     * @param \moodle_transaction $transaction
+     * @param \Throwable $e
+     * @return array
+     * @throws \Throwable
+     */
+    private static function handle_category_action_exception(\moodle_transaction $transaction, \Throwable $e): array {
+        try {
+            $transaction->rollback($e);
+        } catch (\Throwable $rollbackex) {
+            if ($rollbackex !== $e) {
+                throw $rollbackex;
+            }
+        }
+        if ($e instanceof \required_capability_exception) {
+            throw $e;
+        }
+        debugging($e->getMessage(), DEBUG_DEVELOPER);
+
+        return ['success' => false, 'message' => $e->getMessage(), 'affectedcount' => 0];
     }
 
     /**
@@ -439,43 +518,77 @@ class categories extends external_api {
             require_capability('moodle/category:viewhiddencategories', $context);
         }
 
-        $subcategories = [];
-        $children = $cat->get_children();
-        foreach ($children as $child) {
-            $subcategories[] = [
-                'id' => (int)$child->id,
-                'name' => (string)$child->name,
-                'coursecount' => (int)$child->coursecount,
-                'visible' => (int)$child->visible,
-            ];
-        }
+        $subcategories = self::format_category_subcategories($cat);
 
         // Security TD-DATA-001: Server-side bounded pagination with ceiling of 500.
         $offset = max(0, (int)$params['limitfrom']);
-        $reqlimit = (int)$params['limitnum'];
-        $limit = ($reqlimit > 0 && $reqlimit <= 500) ? $reqlimit : 200;
-
-        $courses = [];
+        $limit = self::resolve_category_courses_limit((int)$params['limitnum']);
         $records = category_repository::get_courses_by_category($cat->id, $offset, $limit);
+        $courses = self::format_category_courses($records);
 
-        foreach ($records as $c) {
-            $courses[] = [
-                'id' => (int)$c->id,
-                'fullname' => (string)$c->fullname,
-                'shortname' => (string)$c->shortname,
-                'visible' => (int)$c->visible,
-                'enrolledcount' => (int)$c->enrolledcount,
-                'completedcount' => (int)($c->completedcount ?? 0),
+        return [
+            'id'            => (int)$cat->id,
+            'name'          => (string)$cat->name,
+            'description'   => (string)$cat->description,
+            'subcategories' => $subcategories,
+            'courses'       => $courses,
+        ];
+    }
+
+    /**
+     * Resolve bounded pagination limit for category course listing.
+     *
+     * @param int $reqlimit
+     * @return int
+     */
+    private static function resolve_category_courses_limit(int $reqlimit): int {
+        if ($reqlimit > 0 && $reqlimit <= 500) {
+            return $reqlimit;
+        }
+
+        return 200;
+    }
+
+    /**
+     * Format direct child subcategories for a course category.
+     *
+     * @param core_course_category $cat
+     * @return array
+     */
+    private static function format_category_subcategories(core_course_category $cat): array {
+        $subcategories = [];
+        foreach ($cat->get_children() as $child) {
+            $subcategories[] = [
+                'id'          => (int)$child->id,
+                'name'        => (string)$child->name,
+                'coursecount' => (int)$child->coursecount,
+                'visible'     => (int)$child->visible,
             ];
         }
 
-        return [
-            'id' => (int)$cat->id,
-            'name' => (string)$cat->name,
-            'description' => (string)$cat->description,
-            'subcategories' => $subcategories,
-            'courses' => $courses,
-        ];
+        return $subcategories;
+    }
+
+    /**
+     * Format course records belonging to a category.
+     *
+     * @param array $records
+     * @return array
+     */
+    private static function format_category_courses(array $records): array {
+        $courses = [];
+        foreach ($records as $c) {
+            $courses[] = [
+                'id'             => (int)$c->id,
+                'fullname'       => (string)$c->fullname,
+                'shortname'      => (string)$c->shortname,
+                'visible'        => (int)$c->visible,
+                'enrolledcount'  => (int)$c->enrolledcount,
+                'completedcount' => isset($c->completedcount) ? (int)$c->completedcount : 0,
+            ];
+        }
+
+        return $courses;
     }
 
     /**

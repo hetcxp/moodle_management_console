@@ -5,6 +5,7 @@ import { execSync } from 'child_process';
 import puppeteer from 'puppeteer-core';
 import { loadEnv, getChromeExecutable } from './env-helper.js';
 import { takeScreenshot, loginMoodle } from './automation-helper.js';
+import { waitDelay } from './timer_policy.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -203,7 +204,7 @@ async function installPluginViaWeb(page, plugin, zipPath) {
   console.log('  Abriendo selector de archivos Filepicker...');
   await page.waitForSelector('.fp-btn-choose', { visible: true, timeout: 30000 });
   await page.$eval('.fp-btn-choose', el => el.scrollIntoView({ behavior: 'instant', block: 'center' }));
-  await new Promise(r => setTimeout(r, 1000));
+  await waitDelay(1000);
   await page.click('.fp-btn-choose');
 
   // Esperar modal del filepicker
@@ -221,7 +222,7 @@ async function installPluginViaWeb(page, plugin, zipPath) {
       uploadRepo.click();
     }
   });
-  await new Promise(r => setTimeout(r, 1200));
+  await waitDelay(1200);
 
   // 3. Adjuntar ZIP
   console.log(`  Subiendo archivo: ${path.basename(zipPath)}...`);
@@ -243,7 +244,7 @@ async function installPluginViaWeb(page, plugin, zipPath) {
     const isClosed = !document.querySelector('.moodle-dialogue-focused');
     return hasItem && isClosed;
   }, { timeout: 45000 });
-  await new Promise(r => setTimeout(r, 1200));
+  await waitDelay(1200);
 
   // 4. Enviar formulario de instalación
   console.log('  Enviando formulario de instalación...');
@@ -315,7 +316,7 @@ async function installPluginViaWeb(page, plugin, zipPath) {
     }
 
     await page.waitForFunction(() => document.readyState === 'complete' && !!document.body, { timeout: 30000 }).catch(() => {});
-    await new Promise(r => setTimeout(r, 3000));
+    await waitDelay(3000);
 
     let btnInfo = null;
     for (let retry = 1; retry <= 15; retry++) {
@@ -347,7 +348,7 @@ async function installPluginViaWeb(page, plugin, zipPath) {
       });
 
       if (btnInfo) break;
-      await new Promise(r => setTimeout(r, 2000));
+      await waitDelay(2000);
     }
 
     if (btnInfo) {
@@ -367,7 +368,7 @@ async function installPluginViaWeb(page, plugin, zipPath) {
             if (btn) btn.click();
           })
         ]);
-        await new Promise(r => setTimeout(r, 4000));
+        await waitDelay(4000);
       } catch (err) {
         console.log(`  Navegación concluida o botón no interactivo (${err.message}).`);
         break;
