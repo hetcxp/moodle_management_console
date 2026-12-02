@@ -5,6 +5,13 @@ Todos los cambios notables de este proyecto se documentan en este archivo.
 El formato está basado en [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 y este proyecto adhiere a [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.13] - 2026-12-02
+
+### Refactoring & Arquitectura (Ciclo 2)
+- **SOLID & Desacoplamiento (`b0ea4a3`):** Reducción de deuda arquitectónica (`SOLID: 3->0`, `DRY: 12->0`) con extracción de `classes/output/feedback_notification_formatter.php` desde `feedback_notification_service.php` y limpieza de duplicación SQL.
+- **Descomposición de Hotspots (KISS):** Refactorización modular de métodos extensos en `course_backups`, `learning_paths`, `cohort_repository`, `competency_crud_repository`, `competency_framework_repository`, `competency_review_repository`, `course_enrolment_repository`, `rubric_repository` y `user_repository`, además de ajustes de cobertura en `privacy_provider_test.php`.
+- **Upgrade & Servicios Web:** Bump de versión del plugin a `2026120200` (`1.3.13`) para forzar la recarga de definiciones `db/services.php` durante el upgrade en Moodle.
+
 ## [1.3.12] - 2026-12-01
 
 ### Estabilización Pre-Release (Ciclo 1)
