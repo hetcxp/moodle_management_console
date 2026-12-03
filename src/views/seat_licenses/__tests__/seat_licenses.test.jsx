@@ -1,12 +1,21 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ToastProvider } from '../../../components/ui/Toast';
 import { HelpProvider } from '../../../context/HelpContext';
 import { SeatLicensesView } from '../../SeatLicensesView';
 import { SeatLicenseDetailView } from '../../SeatLicenseDetailView';
 import * as seatLicenseQueries from '../../../hooks/queries/useSeatLicenseQueries';
+import { AdminerApi } from '../../../services/adminer-api';
+
+vi.mock('../../../services/adminer-api', () => ({
+  AdminerApi: {
+    getCourses: vi.fn(),
+    getUsers: vi.fn(),
+    getCohorts: vi.fn(),
+  },
+}));
 
 vi.mock('../../../hooks/queries/useSeatLicenseQueries', () => ({
   useCheckSeatLicenseDependencies: vi.fn(),
@@ -56,16 +65,19 @@ const createWrapper = () => {
 
 describe('Seat Licenses - Views & Operational Flows', () => {
   beforeEach(() => {
+    vi.mocked(AdminerApi.getCourses).mockResolvedValue({ courses: [], totalcount: 0 });
+    vi.mocked(AdminerApi.getUsers).mockResolvedValue({ users: [], totalcount: 0 });
+    vi.mocked(AdminerApi.getCohorts).mockResolvedValue({ cohorts: [], totalcount: 0 });
     vi.mocked(seatLicenseQueries.useSeatLicenseAction).mockReturnValue({
-      mutateAsync: vi.fn(),
+      mutateAsync: vi.fn().mockResolvedValue({ success: true }),
       isPending: false,
     });
     vi.mocked(seatLicenseQueries.useSeatLicenseBind).mockReturnValue({
-      mutateAsync: vi.fn(),
+      mutateAsync: vi.fn().mockResolvedValue({ success: true }),
       isPending: false,
     });
     vi.mocked(seatLicenseQueries.useSeatLicenseRevokeSeat).mockReturnValue({
-      mutateAsync: vi.fn(),
+      mutateAsync: vi.fn().mockResolvedValue({ success: true }),
       isPending: false,
     });
     vi.mocked(seatLicenseQueries.useSeatLicensesOverview).mockReturnValue({
@@ -284,6 +296,116 @@ describe('Seat Licenses - Views & Operational Flows', () => {
       const allowedDeleteBtn = screen.getByRole('button', { name: 'Eliminar licencia Licencia Onboarding' });
       expect(allowedDeleteBtn.disabled).toBe(false);
     });
+
+    it('crea, edita y solicita eliminar licencia sin consumo desde SeatLicenseFormModal y ConfirmDialog', async () => {
+      const actionMutateAsync = vi.fn().mockResolvedValue({ success: true, message: 'OK' });
+      vi.mocked(seatLicenseQueries.useSeatLicenseAction).mockReturnValue({
+        mutateAsync: actionMutateAsync,
+        isPending: false,
+      });
+
+      render(<SeatLicensesView onNavigateToDetail={vi.fn()} />, {
+        wrapper: createWrapper(),
+      });
+
+      // 1. Crear nueva licencia
+      fireEvent.click(screen.getByRole('button', { name: /Nueva licencia/i }));
+      expect(screen.getByText('Nueva Licencia por Cupos')).toBeDefined();
+
+      fireEvent.change(screen.getByLabelText(/Nombre de la licencia/i), {
+        target: { value: 'Licencia Ventas Q2' },
+      });
+      fireEvent.change(screen.getByLabelText(/Referencia externa/i), {
+        target: { value: 'OC-2026-99' },
+      });
+      fireEvent.change(screen.getByLabelText(/Tipo de licencia/i), {
+        target: { value: '1' },
+      });
+      fireEvent.change(screen.getByLabelText(/Total de cupos/i), {
+        target: { value: '25' },
+      });
+      fireEvent.change(screen.getByLabelText(/Duración en días desde confirmación/i), {
+        target: { value: '60' },
+      });
+
+      fireEvent.click(screen.getByRole('button', { name: 'Crear licencia' }));
+
+      await waitFor(() => {
+        expect(actionMutateAsync).toHaveBeenCalledWith({
+          action: 'create',
+          name: 'Licencia Ventas Q2',
+          reference: 'OC-2026-99',
+          licensetype: 1,
+          allocations: 25,
+          validfrom: 0,
+          expiresafter: 0,
+          validlengthdays: 60,
+          cutoffdate: 0,
+          status: 1,
+          courseids: [],
+        });
+      });
+
+      await waitFor(() => {
+        expect(screen.queryByRole('dialog')).toBeNull();
+      });
+
+      // 2. Editar licencia existente con cupos consumidos (tipo bloqueado)
+      fireEvent.click(screen.getByRole('button', { name: 'Editar licencia Licencia Corporativa 2026' }));
+      expect(screen.getByText('Editar licencia: Licencia Corporativa 2026')).toBeDefined();
+      expect(screen.getByLabelText(/Tipo de licencia/i).disabled).toBe(true);
+
+      fireEvent.change(screen.getByLabelText(/Nombre de la licencia/i), {
+        target: { value: 'Licencia Corporativa Editada' },
+      });
+      fireEvent.change(screen.getByLabelText(/Total de cupos/i), {
+        target: { value: '40' },
+      });
+      fireEvent.change(screen.getByLabelText(/Duración en días desde confirmación/i), {
+        target: { value: '120' },
+      });
+
+      fireEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }));
+
+      await waitFor(() => {
+        expect(actionMutateAsync).toHaveBeenCalledWith({
+          action: 'update',
+          licenseid: 11,
+          name: 'Licencia Corporativa Editada',
+          reference: 'CORP-2026',
+          licensetype: -1,
+          allocations: 40,
+          validfrom: 0,
+          expiresafter: 0,
+          validlengthdays: 120,
+          cutoffdate: 0,
+          status: 1,
+        });
+      });
+
+      await waitFor(() => {
+        expect(screen.queryByRole('dialog')).toBeNull();
+      });
+
+      // 3. Abrir diálogo de eliminar licencia sin consumo y confirmar
+      fireEvent.click(screen.getByRole('button', { name: 'Eliminar licencia Licencia Onboarding' }));
+      const deleteDialog = screen.getByRole('dialog');
+      expect(within(deleteDialog).getByText('Eliminar Licencia por Cupos')).toBeDefined();
+      expect(within(deleteDialog).getByText(/Licencia Onboarding/i)).toBeDefined();
+
+      fireEvent.click(within(deleteDialog).getByRole('button', { name: 'Eliminar Licencia' }));
+
+      await waitFor(() => {
+        expect(actionMutateAsync).toHaveBeenCalledWith({
+          action: 'delete',
+          licenseid: 12,
+        });
+      });
+
+      await waitFor(() => {
+        expect(screen.queryByRole('dialog')).toBeNull();
+      });
+    });
   });
 
   describe('SeatLicenseDetailView - Tabs y Detalle por Titular', () => {
@@ -460,6 +582,209 @@ describe('Seat Licenses - Views & Operational Flows', () => {
       expect(screen.getByText('Ana Torres')).toBeDefined();
       expect(screen.getByText('Cohortes vinculadas')).toBeDefined();
       expect(screen.getByText('Cohorte Ventas')).toBeDefined();
+    });
+
+    it('vincula y desvincula cursos en SeatLicenseCoursesTab invocando bindSeatLicense', async () => {
+      const bindMutateAsync = vi.fn().mockResolvedValue({
+        success: true,
+        affectedallocations: 2,
+        affectedusers: 1,
+      });
+      vi.mocked(seatLicenseQueries.useSeatLicenseBind).mockReturnValue({
+        mutateAsync: bindMutateAsync,
+        isPending: false,
+      });
+      vi.mocked(AdminerApi.getCourses).mockResolvedValue({
+        courses: [
+          { id: 103, fullname: 'Curso Nuevo', shortname: 'NEW-103' },
+        ],
+        totalcount: 1,
+      });
+
+      render(<SeatLicenseDetailView id={11} onBack={vi.fn()} />, {
+        wrapper: createWrapper(),
+      });
+
+      fireEvent.click(screen.getByRole('tab', { name: /Cursos vinculados/i }));
+      fireEvent.click(screen.getByRole('button', { name: /Vincular cursos/i }));
+
+      const selectorDialog = screen.getByRole('dialog');
+      expect(within(selectorDialog).getByText('Vincular cursos a la licencia')).toBeDefined();
+
+      const courseItem = await within(selectorDialog).findByText('Curso Nuevo', {}, { timeout: 2000 });
+      fireEvent.click(courseItem.closest('button'));
+      fireEvent.click(within(selectorDialog).getByRole('button', { name: /Aceptar Selección \(1\)/i }));
+
+      await waitFor(() => {
+        expect(bindMutateAsync).toHaveBeenCalledWith({
+          action: 'bind',
+          target: 'courses',
+          licenseid: 11,
+          targetids: [103],
+        });
+      });
+
+      await waitFor(() => {
+        expect(screen.queryByRole('dialog')).toBeNull();
+      });
+
+      // Desvincular curso existente
+      fireEvent.click(screen.getByTitle('Desvincular Curso Seguridad'));
+      const confirmDialog = screen.getByRole('dialog');
+      expect(within(confirmDialog).getByText('Desvincular curso de la licencia')).toBeDefined();
+      fireEvent.click(within(confirmDialog).getByRole('button', { name: 'Desvincular' }));
+
+      await waitFor(() => {
+        expect(bindMutateAsync).toHaveBeenCalledWith({
+          action: 'unbind',
+          target: 'courses',
+          licenseid: 11,
+          targetids: [101],
+        });
+      });
+    });
+
+    it('vincula y desvincula usuarios y cohortes en SeatLicenseBindingsTab invocando bindSeatLicense', async () => {
+      const bindMutateAsync = vi.fn().mockResolvedValue({
+        success: true,
+        affectedallocations: 1,
+        affectedusers: 1,
+      });
+      vi.mocked(seatLicenseQueries.useSeatLicenseBind).mockReturnValue({
+        mutateAsync: bindMutateAsync,
+        isPending: false,
+      });
+      vi.mocked(AdminerApi.getUsers).mockResolvedValue({
+        users: [
+          { id: 202, fullname: 'Carlos Ruiz', email: 'carlos@example.com' },
+        ],
+        totalcount: 1,
+      });
+      vi.mocked(AdminerApi.getCohorts).mockResolvedValue({
+        cohorts: [
+          { id: 302, name: 'Cohorte Soporte', idnumber: 'SUP-02', memberscount: 8 },
+        ],
+        totalcount: 1,
+      });
+
+      render(<SeatLicenseDetailView id={11} onBack={vi.fn()} />, {
+        wrapper: createWrapper(),
+      });
+
+      fireEvent.click(screen.getByRole('tab', { name: /Usuarios y cohortes/i }));
+
+      // 1. Vincular usuarios
+      fireEvent.click(screen.getByRole('button', { name: /Vincular usuarios/i }));
+      const usersDialog = screen.getByRole('dialog');
+      expect(within(usersDialog).getByText('Vincular usuarios a la licencia')).toBeDefined();
+
+      const userItem = await within(usersDialog).findByText('Carlos Ruiz', {}, { timeout: 2000 });
+      fireEvent.click(userItem.closest('button'));
+      fireEvent.click(within(usersDialog).getByRole('button', { name: /Aceptar Selección \(1\)/i }));
+
+      await waitFor(() => {
+        expect(bindMutateAsync).toHaveBeenCalledWith({
+          action: 'bind',
+          target: 'users',
+          licenseid: 11,
+          targetids: [202],
+        });
+      });
+
+      await waitFor(() => {
+        expect(screen.queryByRole('dialog')).toBeNull();
+      });
+
+      // 2. Vincular cohortes
+      fireEvent.click(screen.getByRole('button', { name: /Vincular cohortes/i }));
+      const cohortsDialog = screen.getByRole('dialog');
+      expect(within(cohortsDialog).getByText('Vincular cohortes a la licencia')).toBeDefined();
+
+      const cohortItem = await within(cohortsDialog).findByText('Cohorte Soporte', {}, { timeout: 2000 });
+      fireEvent.click(cohortItem.closest('button'));
+      fireEvent.click(within(cohortsDialog).getByRole('button', { name: /Aceptar Selección \(1\)/i }));
+
+      await waitFor(() => {
+        expect(bindMutateAsync).toHaveBeenCalledWith({
+          action: 'bind',
+          target: 'cohorts',
+          licenseid: 11,
+          targetids: [302],
+        });
+      });
+
+      await waitFor(() => {
+        expect(screen.queryByRole('dialog')).toBeNull();
+      });
+
+      // 3. Desvincular usuario directo
+      fireEvent.click(screen.getByTitle('Desvincular a Ana Torres'));
+      const unbindUserDialog = screen.getByRole('dialog');
+      expect(within(unbindUserDialog).getByText('Desvincular usuario de la licencia')).toBeDefined();
+      fireEvent.click(within(unbindUserDialog).getByRole('button', { name: 'Desvincular' }));
+
+      await waitFor(() => {
+        expect(bindMutateAsync).toHaveBeenCalledWith({
+          action: 'unbind',
+          target: 'users',
+          licenseid: 11,
+          targetids: [201],
+        });
+      });
+
+      await waitFor(() => {
+        expect(screen.queryByRole('dialog')).toBeNull();
+      });
+
+      // 4. Desvincular cohorte
+      fireEvent.click(screen.getByTitle('Desvincular cohorte Cohorte Ventas'));
+      const unbindCohortDialog = screen.getByRole('dialog');
+      expect(within(unbindCohortDialog).getByText('Desvincular cohorte de la licencia')).toBeDefined();
+      fireEvent.click(within(unbindCohortDialog).getByRole('button', { name: 'Desvincular' }));
+
+      await waitFor(() => {
+        expect(bindMutateAsync).toHaveBeenCalledWith({
+          action: 'unbind',
+          target: 'cohorts',
+          licenseid: 11,
+          targetids: [301],
+        });
+      });
+    });
+
+    it('revoca un asiento en SeatLicenseUsageTab para una licencia Reusable tras confirmar en ConfirmDialog', async () => {
+      const revokeMutateAsync = vi.fn().mockResolvedValue({
+        success: true,
+        releasedseat: 1,
+      });
+      vi.mocked(seatLicenseQueries.useSeatLicenseRevokeSeat).mockReturnValue({
+        mutateAsync: revokeMutateAsync,
+        isPending: false,
+      });
+
+      render(<SeatLicenseDetailView id={11} onBack={vi.fn()} />, {
+        wrapper: createWrapper(),
+      });
+
+      fireEvent.click(screen.getByRole('button', { name: /Revocar asiento/i }));
+
+      const revokeDialog = screen.getByRole('dialog');
+      expect(within(revokeDialog).getByText('Revocar asiento de licencia')).toBeDefined();
+      expect(within(revokeDialog).getByText(/Ana Torres/i)).toBeDefined();
+
+      fireEvent.click(within(revokeDialog).getByRole('button', { name: 'Revocar asiento' }));
+
+      await waitFor(() => {
+        expect(revokeMutateAsync).toHaveBeenCalledWith({
+          licenseid: 11,
+          userid: 201,
+          courseid: 0,
+        });
+      });
+
+      await waitFor(() => {
+        expect(screen.queryByRole('dialog')).toBeNull();
+      });
     });
   });
 });
