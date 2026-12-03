@@ -846,6 +846,105 @@ export const helpRegistry = {
       }
     ]
   },
+  'seat-licenses': {
+    title: 'Licencias por Cupos',
+    summary: 'Inventario operativo y administración de bolsas de cupos multicurso mediante enrol_seatlicense: 1 único cupo por usuario para todos los cursos vinculados, confirmación explícita en cada curso antes de mostrarse en Mis cursos y expiración no destructiva.',
+    actions: [
+      {
+        name: 'Nueva licencia',
+        description: 'Crea una licencia definiendo modalidad (Standard o Reusable), capacidad total de cupos, ventana de vigencia y cursos iniciales vinculados.',
+        requiredRole: 'Administrador del Sitio'
+      },
+      {
+        name: 'Filtrar por Tipo o Estado',
+        description: 'Segmenta el inventario por modalidad Standard vs. Reusable, estado Activa/Inactiva o búsqueda por nombre y referencia.',
+        requiredRole: 'Gestor de Plataforma / Administrador'
+      },
+      {
+        name: 'Ver detalle operativo',
+        description: 'Inspecciona el uso real por titular de asiento, cursos confirmados vs. pendientes y administra vínculos de cursos, usuarios y cohortes.',
+        requiredRole: 'Gestor de Plataforma / Administrador'
+      },
+      {
+        name: 'Eliminar licencia',
+        description: 'Elimina una licencia que aún no posea cupos consumidos o en uso (bloqueada si ya existen titulares confirmados).',
+        requiredRole: 'Administrador del Sitio'
+      }
+    ],
+    kpisHelp: {
+      'Cupos Totales': 'Capacidad total de personas autorizadas entre las licencias listadas. Cada usuario consume como máximo 1 cupo para todos los cursos vinculados.',
+      'En Uso Confirmado': 'Titulares que ya confirmaron al menos un curso y ocupan 1 asiento activo, desglosado por tipo (Standard/Reusable) y origen (Directo/Cohorte).',
+      'Pendientes de Confirmar': 'Usuarios vinculados que aún no confirman su primer curso; no aparecen en Mis cursos ni descuentan cupos todavía.',
+      'Disponibles / Expirados': 'Cupos libres listos para nuevos titulares frente a asientos vencidos. En licencias Reusable, los vencidos o revocados vuelven al pool disponible.'
+    },
+    workflows: [
+      {
+        title: 'Regla de Cupo Único Multicurso y Confirmación Diferida',
+        steps: [
+          'Crea la licencia indicando el total de cupos y modalidad: Standard (cupo definitivo al confirmar) o Reusable (cupo liberable al expirar o revocar).',
+          'Vincula los cursos y los usuarios o cohortes desde el detalle; los cursos no aparecerán en "Mis cursos" ni consumirán cupo hasta que cada estudiante abra el curso y confirme explícitamente.',
+          'Al confirmar su primer curso, el usuario ocupa 1 único cupo; los demás cursos vinculados que active posteriormente reutilizan ese mismo asiento sin consumir cupos adicionales.'
+        ]
+      },
+      {
+        title: 'Vigencia, Expiración y Preservación Histórica',
+        steps: [
+          'Configura opcionalmente vigencia desde/hasta, duración en días desde la primera confirmación o fecha de corte absoluta.',
+          'Al vencer o revocar un asiento, Moodle suspende la matrícula sin borrar calificaciones, finalizaciones ni datos de reportería.'
+        ]
+      }
+    ]
+  },
+  'seat-licenses-detail': {
+    title: 'Detalle de Licencia por Cupos',
+    summary: 'Supervisión por titular de asiento (estado, origen del vínculo y avance por curso), gestión de cursos vinculados y asignación de usuarios o cohortes con sincronización automática.',
+    actions: [
+      {
+        name: 'Uso operativo por titular',
+        description: 'Filtra titulares por estado del asiento (En uso, Pendiente, Expirado, Revocado), origen (Directo o Cohorte) o curso, y expande cada fila para ver sus cursos confirmados y pendientes.',
+        requiredRole: 'Gestor de Plataforma / Administrador'
+      },
+      {
+        name: 'Revocar asiento',
+        description: 'Retira asignaciones pendientes o suspende un asiento activo en licencias Reusable liberando 1 cupo disponible sin borrar calificaciones ni historial.',
+        requiredRole: 'Administrador del Sitio'
+      },
+      {
+        name: 'Vincular / Desvincular cursos',
+        description: 'Agrega cursos propagando asignaciones pendientes a usuarios y cohortes vinculadas sin matricularlos automáticamente, o retira cursos conservando matrículas ya confirmadas.',
+        requiredRole: 'Administrador del Sitio'
+      },
+      {
+        name: 'Vincular usuarios y cohortes',
+        description: 'Asigna usuarios directos o cohortes completas; los miembros futuros añadidos a cohortes vinculadas reciben elegibilidad automática sin consumir cupos hasta confirmar.',
+        requiredRole: 'Administrador del Sitio'
+      }
+    ],
+    kpisHelp: {
+      'En uso / Totales': 'Titulares con asiento activo confirmado frente a la capacidad total de la licencia.',
+      'Pendientes de confirmar': 'Usuarios elegibles que aún no han confirmado ningún curso (0 cupos descontados).',
+      'Disponibles': 'Cupos libres disponibles para nuevos titulares que confirmen su primer curso.',
+      'Expirados': 'Asientos vencidos por fecha de corte o duración; en licencias Reusable se devuelven al pool disponible.',
+      'Cursos vinculados': 'Cantidad de cursos cubiertos por la licencia junto con usuarios directos y cohortes asociadas.'
+    },
+    workflows: [
+      {
+        title: 'Auditoría de Titulares y Cursos Activados',
+        steps: [
+          'En la pestaña "Uso operativo", utiliza los filtros por estado, vía de vínculo o curso para localizar titulares específicos.',
+          'Haz clic en la flecha de expansión de un usuario para inspeccionar qué cursos ya confirmó y cuáles permanecen pendientes de confirmar.',
+          'Para liberar un asiento en licencias Reusable o cancelar una invitación pendiente, usa "Revocar asiento"; el historial académico se mantiene intacto.'
+        ]
+      },
+      {
+        title: 'Propagación Bidireccional de Cursos y Cohortes',
+        steps: [
+          'Vincula cursos desde "Cursos vinculados" para habilitar la tarjeta de confirmación dentro de cada curso en Moodle.',
+          'Vincula usuarios directos o cohortes desde "Usuarios y cohortes"; el estudiante solo verá el curso en Mis cursos al confirmar explícitamente.'
+        ]
+      }
+    ]
+  },
   'my-reports': {
     title: 'Centro de Soporte & Feedback',
     summary: 'Seguimiento de tickets propios de problemas, errores técnicos o sugerencias enviadas desde la consola, junto con la bandeja de gestión global para administradores.',

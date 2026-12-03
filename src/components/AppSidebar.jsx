@@ -1,9 +1,10 @@
-import { LayoutDashboard, BookOpen, FolderTree, Users, Layers, Milestone, Award, Shield, SlidersHorizontal, DownloadCloud, KeyRound, MessageSquare } from 'lucide-react';
+import { LayoutDashboard, BookOpen, FolderTree, Users, Layers, Milestone, Award, Shield, SlidersHorizontal, DownloadCloud, KeyRound, MessageSquare, Ticket } from 'lucide-react';
 import { Link } from 'wouter';
 import { cn } from '../lib/utils';
 import { useAuth } from '../context/AuthContext';
 import { useLicenseUi } from '../context/LicenseUiContext';
 import { getTenantConfig } from '../config/tenant';
+import { t } from '../config/i18n';
 
 export const AppSidebar = ({ activeTab, onTabChange: _onTabChange, open, onClose }) => {
   const { permissions, isLicensed, licenseDaysLeft } = useAuth();
@@ -46,6 +47,12 @@ export const AppSidebar = ({ activeTab, onTabChange: _onTabChange, open, onClose
       label: 'Rutas de Aprendizaje',
       icon: Milestone,
       capability: 'can_create_courses',
+    },
+    {
+      id: 'seat-licenses',
+      label: t('seatLicenses.navLabel', 'Licencias'),
+      icon: Ticket,
+      capability: 'can_config_site',
     },
     {
       id: 'competencies',

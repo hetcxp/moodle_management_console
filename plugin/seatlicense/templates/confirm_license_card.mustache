@@ -1,0 +1,82 @@
+{{!
+    This file is part of Moodle - https://moodle.org/
+
+    Moodle is free software: you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation, either version 3 of the License, or
+    (at your option) any later version.
+
+    Moodle is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with Moodle.  If not, see <https://www.gnu.org/licenses/>.
+}}
+{{!
+    @template enrol_seatlicense/confirm_license_card
+
+    Accessible Bootstrap 4/5 card prompting explicit learner seat confirmation per course.
+
+    Example context (json):
+    {
+        "instanceid": 12,
+        "courseid": 4,
+        "canconfirm": true,
+        "warningmessage": "",
+        "licensename": "Enterprise Cohort 2026",
+        "licensenamelabel": "License: Enterprise Cohort 2026",
+        "hasvaliduntil": true,
+        "validuntillabel": "Valid until: 31 Dec 2026",
+        "hasexistingseat": false,
+        "existingseatinfo": "You already hold an active seat on this license; confirming this course consumes no additional seats.",
+        "isreusable": true,
+        "reusableinfo": "Reusable license: seat access can be released if revoked or expired.",
+        "title": "Activate Course Access with Seat License",
+        "description": "You have an eligible seat license assigned for this course. Confirm to activate your access. Only one seat per license is consumed across all courses linked to the same license.",
+        "buttonlabel": "Use Seat License and Enrol",
+        "actionurl": "/enrol/index.php?id=4",
+        "courseurl": "/course/view.php?id=4",
+        "sesskey": "abc123",
+        "allocid": 99
+    }
+}}
+<div class="enrol-seatlicense-card card mb-3"
+     data-enrol="seatlicense"
+     data-instanceid="{{instanceid}}"
+     data-course-url="{{courseurl}}"
+     role="region"
+     aria-labelledby="seatlicense-confirm-heading-{{instanceid}}">
+    <div class="card-header">
+        <h3 id="seatlicense-confirm-heading-{{instanceid}}" class="h5 mb-0">{{#title}}{{title}}{{/title}}{{^title}}{{#str}}confirmuse_title, enrol_seatlicense{{/str}}{{/title}}</h3>
+    </div>
+    <div class="card-body">
+        {{#licensename}}
+        <p class="fw-bold font-weight-bold mb-2">{{#licensenamelabel}}{{licensenamelabel}}{{/licensenamelabel}}{{^licensenamelabel}}{{#str}}confirmuse_licensename, enrol_seatlicense, {{licensename}}{{/str}}{{/licensenamelabel}}</p>
+        {{/licensename}}
+
+        {{#canconfirm}}
+        <p class="card-text mb-3">{{#description}}{{description}}{{/description}}{{^description}}{{#str}}confirmuse_desc, enrol_seatlicense{{/str}}{{/description}}</p>
+        {{#hasvaliduntil}}
+        <p class="text-muted small mb-2">{{validuntillabel}}</p>
+        {{/hasvaliduntil}}
+        {{#hasexistingseat}}
+        <div class="alert alert-info mb-3" role="status">{{existingseatinfo}}</div>
+        {{/hasexistingseat}}
+        {{#isreusable}}
+        <p class="text-muted small mb-3">{{reusableinfo}}</p>
+        {{/isreusable}}
+        <form method="post" action="{{#actionurl}}{{actionurl}}{{/actionurl}}{{^actionurl}}{{courseurl}}{{/actionurl}}" class="enrol-seatlicense-confirm-form mb-0">
+            <input type="hidden" name="sesskey" value="{{sesskey}}">
+            <input type="hidden" name="seatlicense_confirm" value="1">
+            <input type="hidden" name="seatlicense_allocid" value="{{allocid}}">
+            <button type="submit" class="btn btn-primary">{{#buttonlabel}}{{buttonlabel}}{{/buttonlabel}}{{^buttonlabel}}{{#str}}confirmuse_button, enrol_seatlicense{{/str}}{{/buttonlabel}}</button>
+        </form>
+        {{/canconfirm}}
+
+        {{^canconfirm}}
+        <div class="alert alert-warning mb-0" role="alert">{{warningmessage}}</div>
+        {{/canconfirm}}
+    </div>
+</div>

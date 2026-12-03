@@ -220,6 +220,24 @@ export const I18N = {
       }
     }
   },
+  seatLicenses: {
+    navLabel: "Licencias",
+    section: "Gestión de Cupos",
+    title: "Licencias por Cupos",
+    detailTitle: "Detalle de Licencia por Cupos",
+    es: {
+      navLabel: "Licencias",
+      section: "Gestión de Cupos",
+      title: "Licencias por Cupos",
+      detailTitle: "Detalle de Licencia por Cupos"
+    },
+    en: {
+      navLabel: "Licenses",
+      section: "Seat Management",
+      title: "Seat Licenses",
+      detailTitle: "Seat License Detail"
+    }
+  },
   common: {
     save: "Guardar",
     cancel: "Cancelar",

@@ -100,3 +100,7 @@ $string['supportuserid_default']          = 'Primary site administrator (default
 $string['license_copy_site_id']            = 'Copy Site ID';
 $string['event_license_clock_tampered']    = 'License clock tampering detected';
 $string['event_license_status_warning']    = 'License status warning';
+
+// Seat license integration errors.
+$string['seatlicense_not_installed']       = 'The Seat License enrolment plugin (enrol_seatlicense) is not installed.';
+$string['seatlicense_not_enabled']         = 'The Seat License enrolment plugin (enrol_seatlicense) is installed but currently disabled.';

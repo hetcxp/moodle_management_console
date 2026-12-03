@@ -142,17 +142,29 @@ jobs:
           composer create-project -n --no-dev --prefer-dist moodlehq/moodle-plugin-ci ~/moodle-plugin-ci ^4
           echo "$HOME/moodle-plugin-ci/bin" >> $GITHUB_PATH
 
-      - name: Install Moodle & Plugin
+      - name: Install Moodle & Plugins
         env:
           DB: pgsql
           MOODLE_BRANCH: MOODLE_405_STABLE
         run: |
-          moodle-plugin-ci install --plugin ./plugin/management_console --db-host=127.0.0.1
+          mkdir -p ./extra-plugins
+          cp -R ./plugin/seatlicense ./extra-plugins/seatlicense
+          moodle-plugin-ci install --plugin ./plugin/management_console --extra-plugins ./extra-plugins --db-host=127.0.0.1
 
-      - name: Run PHPUnit Test Suite
+      - name: Run PHPUnit Test Suite (enrol_seatlicense)
+        run: |
+          moodle-plugin-ci phpunit ./plugin/seatlicense 2>&1 | tee phpunit-seatlicense.log || {
+            echo "### PHPUnit Test Failures (enrol_seatlicense)" >> $GITHUB_STEP_SUMMARY
+            echo '```' >> $GITHUB_STEP_SUMMARY
+            tail -n 80 phpunit-seatlicense.log >> $GITHUB_STEP_SUMMARY
+            echo '```' >> $GITHUB_STEP_SUMMARY
+            exit 1
+          }
+
+      - name: Run PHPUnit Test Suite (tool_management_console)
         run: |
           moodle-plugin-ci phpunit ./plugin/management_console 2>&1 | tee phpunit.log || {
-            echo "### PHPUnit Test Failures" >> $GITHUB_STEP_SUMMARY
+            echo "### PHPUnit Test Failures (tool_management_console)" >> $GITHUB_STEP_SUMMARY
             echo '```' >> $GITHUB_STEP_SUMMARY
             tail -n 80 phpunit.log >> $GITHUB_STEP_SUMMARY
             echo '```' >> $GITHUB_STEP_SUMMARY

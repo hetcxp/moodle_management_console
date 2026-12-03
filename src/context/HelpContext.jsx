@@ -27,6 +27,8 @@ export function resolveViewId(pathname) {
   if (normalized.startsWith('/reports')) return 'reports';
   if (normalized.startsWith('/learning-paths/')) return 'learning-paths-detail';
   if (normalized === '/learning-paths') return 'learning-paths';
+  if (normalized.startsWith('/seat-licenses/')) return 'seat-licenses-detail';
+  if (normalized === '/seat-licenses') return 'seat-licenses';
   if (normalized === '/my-reports' || normalized.startsWith('/my-reports/')) return 'my-reports';
   return 'dashboard';
 }

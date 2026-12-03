@@ -7,6 +7,7 @@ import { LogOut, User, ShieldCheck, HelpCircle, KeyRound, ArrowLeft } from 'luci
 import { Button } from './ui/Button';
 import { ThemeSelector } from './ThemeSelector';
 import { useHelp } from '../context/HelpContext';
+import { t } from '../config/i18n';
 
 function resolveHeaderContext(pathname) {
   if (!pathname || pathname === '/' || pathname === '/dashboard') {
@@ -32,6 +33,18 @@ function resolveHeaderContext(pathname) {
   if (pathname.startsWith('/learning-paths')) {
     if (pathname !== '/learning-paths') return { section: 'Rutas Formativas', title: 'Detalle de Ruta' };
     return { section: 'Rutas Formativas', title: 'Rutas de Aprendizaje' };
+  }
+  if (pathname.startsWith('/seat-licenses')) {
+    if (pathname !== '/seat-licenses') {
+      return {
+        section: t('seatLicenses.section', 'Gestión de Cupos'),
+        title: t('seatLicenses.detailTitle', 'Detalle de Licencia por Cupos'),
+      };
+    }
+    return {
+      section: t('seatLicenses.section', 'Gestión de Cupos'),
+      title: t('seatLicenses.title', 'Licencias por Cupos'),
+    };
   }
   if (pathname.startsWith('/competencies')) {
     if (pathname.startsWith('/competencies/scales')) return { section: 'Competencias', title: 'Escalas de Calificación' };

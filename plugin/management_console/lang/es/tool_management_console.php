@@ -102,3 +102,7 @@ $string['supportuserid_default']          = 'Administrador principal del sitio (
 $string['license_copy_site_id']            = 'Copiar ID de Sitio';
 $string['event_license_clock_tampered']    = 'Manipulación del reloj de licencia detectada';
 $string['event_license_status_warning']    = 'Advertencia de estado de licencia';
+
+// Errores de integración con licencias de cupo.
+$string['seatlicense_not_installed']       = 'El plugin de matriculación por licencias de cupo (enrol_seatlicense) no está instalado.';
+$string['seatlicense_not_enabled']         = 'El plugin de matriculación por licencias de cupo (enrol_seatlicense) está instalado pero actualmente deshabilitado.';

@@ -36,6 +36,8 @@ const RubricEditorView = lazy(() => import('./views/RubricEditorView').then(m =>
 const ReportsView = lazy(() => import('./views/ReportsView').then(m => ({ default: m.ReportsView })));
 const LearningPathsView = lazy(() => import('./views/LearningPathsView').then(m => ({ default: m.LearningPathsView })));
 const LearningPathDetailView = lazy(() => import('./views/LearningPathDetailView').then(m => ({ default: m.LearningPathDetailView })));
+const SeatLicensesView = lazy(() => import('./views/SeatLicensesView').then(m => ({ default: m.SeatLicensesView })));
+const SeatLicenseDetailView = lazy(() => import('./views/SeatLicenseDetailView').then(m => ({ default: m.SeatLicenseDetailView })));
 const FeedbackReportsView = lazy(() => import('./views/FeedbackReportsView').then(m => ({ default: m.FeedbackReportsView })));
 const NotFoundView = lazy(() => import('./views/NotFoundView').then(m => ({ default: m.NotFoundView })));
 
@@ -55,6 +57,7 @@ const AdminerApp = () => {
     if (location.startsWith('/users')) return 'users';
     if (location.startsWith('/cohorts')) return 'cohorts';
     if (location.startsWith('/learning-paths')) return 'learning-paths';
+    if (location.startsWith('/seat-licenses')) return 'seat-licenses';
     if (location.startsWith('/competencies')) return 'competencies';
     if (location.startsWith('/reports')) return 'reports';
     if (location.startsWith('/my-reports')) return 'my-reports';
@@ -274,6 +277,20 @@ const AdminerApp = () => {
                       onBack={navigateBack}
                       onNavigateToDetail={handleNavigateToDetail}
                       parentLabel="Rutas de Aprendizaje"
+                    />
+                  )}
+                </Route>
+
+                {/* Seat Licenses */}
+                <Route path="/seat-licenses">
+                  <SeatLicensesView onNavigateToDetail={handleNavigateToDetail} />
+                </Route>
+                <Route path="/seat-licenses/:id">
+                  {params => (
+                    <SeatLicenseDetailView
+                      id={params.id}
+                      onBack={navigateBack}
+                      parentLabel="Licencias por Cupos"
                     />
                   )}
                 </Route>

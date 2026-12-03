@@ -161,12 +161,14 @@ async function scrapeRemotePluginVersions(page, expectedComponents) {
 function packagePlugin(plugin) {
   console.log(`  Empaquetando ${plugin.component} (${plugin.dirName})...`);
 
-  // Asegurar compilación de Vite
-  if (!process.env.SKIP_BUILD) {
-    console.log('  Ejecutando build de assets de frontend para Moodle (npm run build:moodle)...');
-    execSync('npm run build:moodle', { cwd: projectRoot, stdio: 'inherit' });
-  } else {
-    console.log('  Omitiendo build de Vite (SKIP_BUILD activo, usando assets ya compilados)...');
+  // Asegurar compilación de Vite únicamente para tool_management_console (plugin/management_console)
+  if (plugin.component === 'tool_management_console') {
+    if (!process.env.SKIP_BUILD) {
+      console.log('  Ejecutando build de assets de frontend para Moodle (npm run build:moodle)...');
+      execSync('npm run build:moodle', { cwd: projectRoot, stdio: 'inherit' });
+    } else {
+      console.log('  Omitiendo build de Vite (SKIP_BUILD activo, usando assets ya compilados)...');
+    }
   }
 
   const zipPath = path.resolve(scratchDir, `${plugin.component}_${process.pid}.zip`);
@@ -175,7 +177,7 @@ function packagePlugin(plugin) {
   }
 
   const pluginsBaseDir = path.join(projectRoot, 'plugin');
-  execSync(`cd "${pluginsBaseDir}" && zip -r "${zipPath}" "${plugin.dirName}" -x "*.DS_Store" "*__MACOSX*"`, {
+  execSync(`cd "${pluginsBaseDir}" && zip -r "${zipPath}" "${plugin.dirName}" -x "*.DS_Store" "*__MACOSX*" "*.llm_build*"`, {
     stdio: 'ignore'
   });
 
