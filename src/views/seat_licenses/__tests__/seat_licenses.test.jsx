@@ -310,25 +310,26 @@ describe('Seat Licenses - Views & Operational Flows', () => {
 
       // 1. Crear nueva licencia
       fireEvent.click(screen.getByRole('button', { name: /Nueva licencia/i }));
-      expect(screen.getByText('Nueva Licencia por Cupos')).toBeDefined();
+      const createDialog = screen.getByRole('dialog');
+      expect(within(createDialog).getByText('Nueva Licencia por Cupos')).toBeDefined();
 
-      fireEvent.change(screen.getByLabelText(/Nombre de la licencia/i), {
+      fireEvent.change(within(createDialog).getByLabelText(/Nombre de la licencia/i), {
         target: { value: 'Licencia Ventas Q2' },
       });
-      fireEvent.change(screen.getByLabelText(/Referencia externa/i), {
+      fireEvent.change(within(createDialog).getByLabelText(/Referencia externa/i), {
         target: { value: 'OC-2026-99' },
       });
-      fireEvent.change(screen.getByLabelText(/Tipo de licencia/i), {
+      fireEvent.change(within(createDialog).getByLabelText(/Tipo de licencia/i), {
         target: { value: '1' },
       });
-      fireEvent.change(screen.getByLabelText(/Total de cupos/i), {
+      fireEvent.change(within(createDialog).getByLabelText(/Total de cupos/i), {
         target: { value: '25' },
       });
-      fireEvent.change(screen.getByLabelText(/Duración en días desde confirmación/i), {
+      fireEvent.change(within(createDialog).getByLabelText(/Duración en días desde confirmación/i), {
         target: { value: '60' },
       });
 
-      fireEvent.click(screen.getByRole('button', { name: 'Crear licencia' }));
+      fireEvent.click(within(createDialog).getByRole('button', { name: 'Crear licencia' }));
 
       await waitFor(() => {
         expect(actionMutateAsync).toHaveBeenCalledWith({
@@ -352,20 +353,21 @@ describe('Seat Licenses - Views & Operational Flows', () => {
 
       // 2. Editar licencia existente con cupos consumidos (tipo bloqueado)
       fireEvent.click(screen.getByRole('button', { name: 'Editar licencia Licencia Corporativa 2026' }));
-      expect(screen.getByText('Editar licencia: Licencia Corporativa 2026')).toBeDefined();
-      expect(screen.getByLabelText(/Tipo de licencia/i).disabled).toBe(true);
+      const editDialog = screen.getByRole('dialog');
+      expect(within(editDialog).getByText('Editar licencia: Licencia Corporativa 2026')).toBeDefined();
+      expect(within(editDialog).getByLabelText(/Tipo de licencia/i).disabled).toBe(true);
 
-      fireEvent.change(screen.getByLabelText(/Nombre de la licencia/i), {
+      fireEvent.change(within(editDialog).getByLabelText(/Nombre de la licencia/i), {
         target: { value: 'Licencia Corporativa Editada' },
       });
-      fireEvent.change(screen.getByLabelText(/Total de cupos/i), {
+      fireEvent.change(within(editDialog).getByLabelText(/Total de cupos/i), {
         target: { value: '40' },
       });
-      fireEvent.change(screen.getByLabelText(/Duración en días desde confirmación/i), {
+      fireEvent.change(within(editDialog).getByLabelText(/Duración en días desde confirmación/i), {
         target: { value: '120' },
       });
 
-      fireEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }));
+      fireEvent.click(within(editDialog).getByRole('button', { name: 'Guardar cambios' }));
 
       await waitFor(() => {
         expect(actionMutateAsync).toHaveBeenCalledWith({
