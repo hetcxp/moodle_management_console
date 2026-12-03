@@ -4,7 +4,7 @@ import { useSeatLicenseDetailState } from './seat_licenses/useSeatLicenseDetailS
 import { SeatLicenseUsageTab } from './seat_licenses/SeatLicenseUsageTab';
 import { SeatLicenseCoursesTab } from './seat_licenses/SeatLicenseCoursesTab';
 import { SeatLicenseBindingsTab } from './seat_licenses/SeatLicenseBindingsTab';
-import { DependencyGuardCard } from './learning_paths/DependencyGuardCard';
+import { SeatLicenseDependencyGuardCard } from './seat_licenses/SeatLicenseDependencyGuardCard';
 import { Button } from '../components/ui/Button';
 import { Badge } from '../components/ui/Badge';
 import { formatDateOnly } from '../lib/utils';
@@ -99,7 +99,10 @@ export function SeatLicenseDetailView({
             {parentLabel}
           </button>
         </nav>
-        <DependencyGuardCard missing={dependencies.missing} />
+        <SeatLicenseDependencyGuardCard
+          missing={dependencies.missing}
+          installed={dependencies.installed}
+        />
       </div>
     );
   }

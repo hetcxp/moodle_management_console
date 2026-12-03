@@ -155,7 +155,7 @@ describe('Seat Licenses - Views & Operational Flows', () => {
       });
 
       expect(screen.getByText('Dependencia de Moodle requerida no disponible')).toBeDefined();
-      expect(screen.getByText('enrol_seatlicense')).toBeDefined();
+      expect(screen.getAllByText('enrol_seatlicense').length).toBeGreaterThanOrEqual(1);
     });
   });
 
@@ -259,13 +259,13 @@ describe('Seat Licenses - Views & Operational Flows', () => {
       // Listado operativo
       expect(screen.getByText('Licencia Corporativa 2026')).toBeDefined();
       expect(screen.getByText('CORP-2026')).toBeDefined();
-      expect(screen.getByText('Reusable')).toBeDefined();
+      expect(screen.getAllByText('Reusable').length).toBeGreaterThan(0);
       expect(screen.getByText('12 / 30 en uso')).toBeDefined();
       expect(screen.getByText('4 pendientes')).toBeDefined();
       expect(screen.getByText('18 libres')).toBeDefined();
 
       expect(screen.getByText('Licencia Onboarding')).toBeDefined();
-      expect(screen.getByText('Standard')).toBeDefined();
+      expect(screen.getAllByText('Standard').length).toBeGreaterThan(0);
 
       // Navegación al detalle
       const detailBtn = screen.getByRole('button', { name: 'Ver detalle de Licencia Corporativa 2026' });
@@ -442,9 +442,9 @@ describe('Seat Licenses - Views & Operational Flows', () => {
       fireEvent.click(expandBtn);
 
       expect(screen.getByText('Detalle de cursos vinculados para Ana Torres')).toBeDefined();
-      expect(screen.getByText('Curso Seguridad')).toBeDefined();
-      expect(screen.getByText('Curso Liderazgo')).toBeDefined();
-      expect(screen.getByText('Pendiente de confirmar')).toBeDefined();
+      expect(screen.getAllByText('Curso Seguridad').length).toBeGreaterThan(0);
+      expect(screen.getAllByText('Curso Liderazgo').length).toBeGreaterThan(0);
+      expect(screen.getAllByText('Pendiente de confirmar').length).toBeGreaterThan(0);
 
       // Cambiar a tab Cursos vinculados
       fireEvent.click(coursesTab);
