@@ -5,7 +5,7 @@ import { SeatLicenseDependencyGuardCard } from './seat_licenses/SeatLicenseDepen
 import { SeatLicensesHeader } from './seat_licenses/SeatLicensesHeader';
 import { SeatLicensesKpis } from './seat_licenses/SeatLicensesKpis';
 import { SeatLicensesTable } from './seat_licenses/SeatLicensesTable';
-import { SeatLicenseFormModal } from './seat_licenses/SeatLicenseFormModal';
+import { SeatLicenseFormView } from './seat_licenses/SeatLicenseFormView';
 import { FilterBar } from '../components/FilterBar';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 
@@ -63,6 +63,19 @@ export function SeatLicensesView({ onNavigateToDetail }) {
           onRetry={refetchDeps}
         />
       </div>
+    );
+  }
+
+  if (formModalOpen) {
+    return (
+      <SeatLicenseFormView
+        license={editingLicense}
+        onClose={closeFormModal}
+        onCancel={closeFormModal}
+        onSubmit={handleSaveLicense}
+        submitting={saving}
+        saving={saving}
+      />
     );
   }
 
@@ -126,14 +139,6 @@ export function SeatLicensesView({ onNavigateToDetail }) {
         onViewDetail={handleNavigateToDetail}
         onEdit={openEditModal}
         onDelete={handleDeleteRequest}
-      />
-
-      <SeatLicenseFormModal
-        open={formModalOpen}
-        license={editingLicense}
-        onClose={closeFormModal}
-        onSubmit={handleSaveLicense}
-        submitting={saving}
       />
 
       <ConfirmDialog

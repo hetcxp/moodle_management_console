@@ -7,6 +7,7 @@ import { HelpProvider } from '../../../context/HelpContext';
 import { SeatLicensesView } from '../../SeatLicensesView';
 import { SeatLicenseDetailView } from '../../SeatLicenseDetailView';
 import * as seatLicenseQueries from '../../../hooks/queries/useSeatLicenseQueries';
+import * as courseQueries from '../../../hooks/queries/useCourseQueries';
 import { AdminerApi } from '../../../services/adminer-api';
 
 vi.mock('../../../services/adminer-api', () => ({
@@ -66,6 +67,10 @@ const createWrapper = () => {
 describe('Seat Licenses - Views & Operational Flows', () => {
   beforeEach(() => {
     vi.mocked(AdminerApi.getCourses).mockResolvedValue({ courses: [], totalcount: 0 });
+    vi.mocked(courseQueries.useCourses).mockReturnValue({
+      data: { courses: [] },
+      isLoading: false,
+    });
     vi.mocked(AdminerApi.getUsers).mockResolvedValue({ users: [], totalcount: 0 });
     vi.mocked(AdminerApi.getCohorts).mockResolvedValue({ cohorts: [], totalcount: 0 });
     vi.mocked(seatLicenseQueries.useSeatLicenseAction).mockReturnValue({
@@ -297,7 +302,7 @@ describe('Seat Licenses - Views & Operational Flows', () => {
       expect(allowedDeleteBtn.disabled).toBe(false);
     });
 
-    it('crea, edita y solicita eliminar licencia sin consumo desde SeatLicenseFormModal y ConfirmDialog', async () => {
+    it('crea, edita y solicita eliminar licencia sin consumo desde SeatLicenseFormView y ConfirmDialog', async () => {
       const actionMutateAsync = vi.fn().mockResolvedValue({ success: true, message: 'OK' });
       vi.mocked(seatLicenseQueries.useSeatLicenseAction).mockReturnValue({
         mutateAsync: actionMutateAsync,
@@ -308,28 +313,35 @@ describe('Seat Licenses - Views & Operational Flows', () => {
         wrapper: createWrapper(),
       });
 
-      // 1. Crear nueva licencia
+      // 1. Crear nueva licencia en subvista dedicada
       fireEvent.click(screen.getByRole('button', { name: /Nueva licencia/i }));
-      const createDialog = screen.getByRole('dialog');
-      expect(within(createDialog).getByText('Nueva Licencia por Cupos')).toBeDefined();
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(screen.getByRole('heading', { name: 'Nueva Licencia por Cupos' })).toBeDefined();
+      expect(screen.getByText('Identidad y Capacidad')).toBeDefined();
+      expect(screen.getByText('Vigencia y Reglas de Activación')).toBeDefined();
+      expect(screen.getByText('Cursos Iniciales')).toBeDefined();
+      expect(screen.getByText('Resumen en vivo')).toBeDefined();
 
-      fireEvent.change(within(createDialog).getByLabelText(/Nombre de la licencia/i), {
+      fireEvent.change(screen.getByLabelText(/Nombre de la licencia/i), {
         target: { value: 'Licencia Ventas Q2' },
       });
-      fireEvent.change(within(createDialog).getByLabelText(/Referencia externa/i), {
+      fireEvent.change(screen.getByLabelText(/Referencia externa/i), {
         target: { value: 'OC-2026-99' },
       });
-      fireEvent.change(within(createDialog).getByLabelText(/Tipo de licencia/i), {
+      fireEvent.change(screen.getByLabelText(/Tipo de licencia/i), {
         target: { value: '1' },
       });
-      fireEvent.change(within(createDialog).getByLabelText(/Total de cupos/i), {
+      fireEvent.change(screen.getByLabelText(/Total de cupos/i), {
         target: { value: '25' },
       });
-      fireEvent.change(within(createDialog).getByLabelText(/Duración en días desde confirmación/i), {
+      fireEvent.change(screen.getByLabelText(/Duración en días desde confirmación/i), {
         target: { value: '60' },
       });
 
-      fireEvent.click(within(createDialog).getByRole('button', { name: 'Crear licencia' }));
+      expect(screen.getByText('25 cupos')).toBeDefined();
+      expect(screen.getByText('Duración: 60 días')).toBeDefined();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Crear licencia' }));
 
       await waitFor(() => {
         expect(actionMutateAsync).toHaveBeenCalledWith({
@@ -348,26 +360,27 @@ describe('Seat Licenses - Views & Operational Flows', () => {
       });
 
       await waitFor(() => {
-        expect(screen.queryByRole('dialog')).toBeNull();
+        expect(screen.getByRole('heading', { name: 'Licencias por Cupos' })).toBeDefined();
       });
 
-      // 2. Editar licencia existente con cupos consumidos (tipo bloqueado)
+      // 2. Editar licencia existente con cupos consumidos (tipo bloqueado) en subvista dedicada
       fireEvent.click(screen.getByRole('button', { name: 'Editar licencia Licencia Corporativa 2026' }));
-      const editDialog = screen.getByRole('dialog');
-      expect(within(editDialog).getByText('Editar licencia: Licencia Corporativa 2026')).toBeDefined();
-      expect(within(editDialog).getByLabelText(/Tipo de licencia/i).disabled).toBe(true);
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(screen.getByRole('heading', { name: 'Editar licencia: Licencia Corporativa 2026' })).toBeDefined();
+      expect(screen.getByLabelText(/Tipo de licencia/i).disabled).toBe(true);
+      expect(screen.getByText('3 cursos vinculados actualmente')).toBeDefined();
 
-      fireEvent.change(within(editDialog).getByLabelText(/Nombre de la licencia/i), {
+      fireEvent.change(screen.getByLabelText(/Nombre de la licencia/i), {
         target: { value: 'Licencia Corporativa Editada' },
       });
-      fireEvent.change(within(editDialog).getByLabelText(/Total de cupos/i), {
+      fireEvent.change(screen.getByLabelText(/Total de cupos/i), {
         target: { value: '40' },
       });
-      fireEvent.change(within(editDialog).getByLabelText(/Duración en días desde confirmación/i), {
+      fireEvent.change(screen.getByLabelText(/Duración en días desde confirmación/i), {
         target: { value: '120' },
       });
 
-      fireEvent.click(within(editDialog).getByRole('button', { name: 'Guardar cambios' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }));
 
       await waitFor(() => {
         expect(actionMutateAsync).toHaveBeenCalledWith({
@@ -386,7 +399,7 @@ describe('Seat Licenses - Views & Operational Flows', () => {
       });
 
       await waitFor(() => {
-        expect(screen.queryByRole('dialog')).toBeNull();
+        expect(screen.getByRole('heading', { name: 'Licencias por Cupos' })).toBeDefined();
       });
 
       // 3. Abrir diálogo de eliminar licencia sin consumo y confirmar
@@ -406,6 +419,82 @@ describe('Seat Licenses - Views & Operational Flows', () => {
 
       await waitFor(() => {
         expect(screen.queryByRole('dialog')).toBeNull();
+      });
+    });
+
+    it('permite volver o cancelar desde SeatLicenseFormView sin mutar y valida accesibilidad de errores', async () => {
+      const actionMutateAsync = vi.fn().mockResolvedValue({ success: true });
+      vi.mocked(seatLicenseQueries.useSeatLicenseAction).mockReturnValue({
+        mutateAsync: actionMutateAsync,
+        isPending: false,
+      });
+      vi.mocked(courseQueries.useCourses).mockReturnValue({
+        data: {
+          courses: [
+            { id: 501, fullname: 'Curso Inducción', shortname: 'IND-501' },
+          ],
+        },
+        isLoading: false,
+      });
+
+      render(<SeatLicensesView onNavigateToDetail={vi.fn()} />, {
+        wrapper: createWrapper(),
+      });
+
+      // Abrir creación y probar validación con nombre vacío
+      fireEvent.click(screen.getByRole('button', { name: /Nueva licencia/i }));
+      fireEvent.click(screen.getByRole('button', { name: 'Crear licencia' }));
+
+      const alertBanner = screen.getByRole('alert');
+      expect(alertBanner.textContent).toContain('El nombre de la licencia es obligatorio.');
+      expect(screen.getByLabelText(/Nombre de la licencia/i).getAttribute('aria-invalid')).toBe('true');
+      expect(actionMutateAsync).not.toHaveBeenCalled();
+
+      // Cancelar vuelve al listado
+      fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }));
+      expect(screen.getByRole('heading', { name: 'Licencias por Cupos' })).toBeDefined();
+
+      // Abrir nuevamente y volver desde botón Volver de cabecera
+      fireEvent.click(screen.getByRole('button', { name: /Nueva licencia/i }));
+      fireEvent.click(screen.getByRole('button', { name: 'Volver' }));
+      expect(screen.getByRole('heading', { name: 'Licencias por Cupos' })).toBeDefined();
+
+      // Volver a abrir, seleccionar curso inicial y validar regla de fechas
+      fireEvent.click(screen.getByRole('button', { name: /Nueva licencia/i }));
+      fireEvent.change(screen.getByLabelText(/Nombre de la licencia/i), {
+        target: { value: 'Licencia Demo' },
+      });
+
+      fireEvent.click(screen.getByRole('button', { name: /Curso Inducción/i }));
+      expect(screen.getByText('1 curso seleccionado')).toBeDefined();
+
+      fireEvent.change(screen.getByLabelText(/Válida desde/i), {
+        target: { value: '2026-06-15' },
+      });
+      fireEvent.change(screen.getByLabelText(/Fecha límite de activación/i), {
+        target: { value: '2026-06-01' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: 'Crear licencia' }));
+
+      expect(screen.getByRole('alert').textContent).toContain(
+        'La fecha límite de activación no puede ser anterior a la fecha de inicio.'
+      );
+      expect(screen.getByLabelText(/Fecha límite de activación/i).getAttribute('aria-invalid')).toBe('true');
+
+      // Corregir fecha límite y guardar con curso inicial
+      fireEvent.change(screen.getByLabelText(/Fecha límite de activación/i), {
+        target: { value: '2026-06-30' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: 'Crear licencia' }));
+
+      await waitFor(() => {
+        expect(actionMutateAsync).toHaveBeenCalledWith(
+          expect.objectContaining({
+            action: 'create',
+            name: 'Licencia Demo',
+            courseids: [501],
+          })
+        );
       });
     });
   });
