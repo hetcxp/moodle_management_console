@@ -32,7 +32,7 @@ on:
         default: false
         type: boolean
       extra_github_plugins:
-        description: 'Plugins externos desde GitHub en orden de instalación (owner/repo@ref:dirname separados por coma)'
+        description: 'Plugins externos desde GitHub en orden de instalación (owner/repo@ref:dirname separados por coma; ej. hetcxp/moodle-enrol_seatlicense@main:seatlicense)'
         required: false
         default: ''
         type: string

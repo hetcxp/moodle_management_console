@@ -146,20 +146,19 @@ jobs:
         env:
           DB: pgsql
           MOODLE_BRANCH: MOODLE_405_STABLE
+          SEATLICENSE_REPO: ${{ vars.SEATLICENSE_ENROL_REPO || 'hetcxp/moodle-enrol_seatlicense' }}
+          SEATLICENSE_REF: ${{ vars.SEATLICENSE_ENROL_REF || 'main' }}
         run: |
           mkdir -p ./extra-plugins
-          cp -R ./plugin/seatlicense ./extra-plugins/seatlicense
-          moodle-plugin-ci install --plugin ./plugin/management_console --extra-plugins ./extra-plugins --db-host=127.0.0.1
-
-      - name: Run PHPUnit Test Suite (enrol_seatlicense)
-        run: |
-          moodle-plugin-ci phpunit ./plugin/seatlicense 2>&1 | tee phpunit-seatlicense.log || {
-            echo "### PHPUnit Test Failures (enrol_seatlicense)" >> $GITHUB_STEP_SUMMARY
-            echo '```' >> $GITHUB_STEP_SUMMARY
-            tail -n 80 phpunit-seatlicense.log >> $GITHUB_STEP_SUMMARY
-            echo '```' >> $GITHUB_STEP_SUMMARY
-            exit 1
-          }
+          EXTRA_PLUGINS_ARGS=""
+          if git clone --depth 1 --branch "$SEATLICENSE_REF" "https://github.com/${SEATLICENSE_REPO}.git" ./extra-plugins/seatlicense 2>/dev/null; then
+            rm -rf ./extra-plugins/seatlicense/.git
+            EXTRA_PLUGINS_ARGS="--extra-plugins ./extra-plugins"
+            echo "Resolved external extra-plugin: ${SEATLICENSE_REPO}@${SEATLICENSE_REF}"
+          else
+            echo "::warning::External repository ${SEATLICENSE_REPO}@${SEATLICENSE_REF} is not reachable yet; installing without enrol_seatlicense."
+          fi
+          moodle-plugin-ci install --plugin ./plugin/management_console ${EXTRA_PLUGINS_ARGS} --db-host=127.0.0.1
 
       - name: Run PHPUnit Test Suite (tool_management_console)
         run: |
